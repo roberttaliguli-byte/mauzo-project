@@ -30,6 +30,7 @@ class Manunuzi extends Model
         'kiasi_kilicholipwa',
         'deni_lililobaki',
         'created_by',
+        'is_auto_generated',      // cost-only record from product entry; never adjusts stock
         // Draft fields
         'status',
         'draft_token',
@@ -46,6 +47,7 @@ class Manunuzi extends Model
         'new_bidhaa' => 'array',            // NEW — JSON <-> PHP array
         'kiasi_kilicholipwa' => 'decimal:2',
         'deni_lililobaki' => 'decimal:2',
+        'is_auto_generated' => 'boolean',
         'expiry' => 'date',
         'created_at' => 'datetime',
         'updated_at' => 'datetime',

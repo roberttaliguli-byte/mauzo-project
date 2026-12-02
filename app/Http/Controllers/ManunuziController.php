@@ -580,6 +580,13 @@ class ManunuziController extends Controller
         $companyId = $this->getCompanyId();
         abort_unless($manunuzi->company_id === $companyId, 403);
 
+        if ($manunuzi->is_auto_generated) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Manunuzi hii imerekodiwa moja kwa moja wakati bidhaa ilipoingizwa; haiwezi kuhaririwa kwa sababu haiongezi stock.'
+            ], 422);
+        }
+
         return DB::transaction(function () use ($request, $manunuzi, $companyId) {
             $oldIdadi = $manunuzi->idadi;
             $bidhaa = Bidhaa::where('id', $request->bidhaa_id)->where('company_id', $companyId)->firstOrFail();
@@ -612,6 +619,13 @@ class ManunuziController extends Controller
         if (!$this->canEditDeleteManunuzi()) return response()->json(['success' => false, 'message' => 'Huna ruhusa'], 403);
         $companyId = $this->getCompanyId();
         abort_unless($manunuzi->company_id === $companyId, 403);
+
+        if ($manunuzi->is_auto_generated) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Manunuzi hii imerekodiwa moja kwa moja wakati bidhaa ilipoingizwa; haiwezi kufutwa kwa sababu haiongezi stock.'
+            ], 422);
+        }
 
         return DB::transaction(function () use ($manunuzi) {
             $bidhaa = $manunuzi->bidhaa;

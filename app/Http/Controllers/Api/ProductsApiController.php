@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Bidhaa;
 use App\Models\Manunuzi;
+use App\Services\ProductPurchaseRecorder;
 use App\Models\Mauzo;
 use App\Models\Madeni;
 use Illuminate\Http\Request;
@@ -14,6 +15,10 @@ use Illuminate\Support\Str;
 
 class ProductsApiController extends Controller
 {
+    public function __construct(private ProductPurchaseRecorder $purchaseRecorder)
+    {
+    }
+
     /* ─────────────────────────────────────────────────────
      | GET /api/bidhaa
      | List + search + filter + summary.
@@ -133,6 +138,9 @@ class ProductsApiController extends Controller
             'image_path'   => $path,
         ]);
 
+        // First-time entry is also a purchase, so its cost is visible in manunuzi.
+        $this->purchaseRecorder->recordForNewProduct($product, $request->user()?->id);
+
         return response()->json([
             'success' => true,
             'message' => 'Bidhaa imehifadhiwa!',
@@ -235,6 +243,7 @@ class ProductsApiController extends Controller
         $updated = 0;
         $failed  = 0;
         $errors  = [];
+        $purchaseLines = [];
 
         DB::beginTransaction();
         try {
@@ -266,13 +275,50 @@ class ProductsApiController extends Controller
                 ];
 
                 if ($existing) {
+                    $oldIdadi = (float) $existing->idadi;
                     $existing->update($data);
                     $updated++;
+
+                    // Only a stock increase counts as a new purchase/cost.
+                    $increase = round((float) ($data['idadi'] ?? 0) - $oldIdadi, 2);
+                    if ($increase > 0) {
+                        $purchaseLines[] = [
+                            'bidhaa_id' => $existing->id,
+                            'jina' => $existing->jina,
+                            'aina' => $existing->aina,
+                            'kipimo' => $existing->kipimo,
+                            'idadi' => $increase,
+                            'bei_nunua' => (float) $data['bei_nunua'],
+                            'bei_kuuza' => (float) $data['bei_kuuza'],
+                            'expiry' => $data['expiry'] ?? null,
+                            'hali' => 'iliyopo',
+                        ];
+                    }
                 } else {
-                    Bidhaa::create($data);
+                    $product = Bidhaa::create($data);
                     $created++;
+
+                    $purchaseLines[] = [
+                        'bidhaa_id' => $product->id,
+                        'jina' => $product->jina,
+                        'aina' => $product->aina,
+                        'kipimo' => $product->kipimo,
+                        'idadi' => (float) $data['idadi'],
+                        'bei_nunua' => (float) $data['bei_nunua'],
+                        'bei_kuuza' => (float) $data['bei_kuuza'],
+                        'expiry' => $data['expiry'] ?? null,
+                        'hali' => 'mpya',
+                    ];
                 }
             }
+
+            // The whole upload is recorded as ONE manunuzi row.
+            $manunuzi = $this->purchaseRecorder->recordExcelImport(
+                $purchaseLines,
+                $companyId,
+                $request->user()?->id
+            );
+
             DB::commit();
         } catch (\Throwable $e) {
             DB::rollBack();
@@ -285,6 +331,12 @@ class ProductsApiController extends Controller
             'created' => $created,
             'updated' => $updated,
             'failed'  => $failed,
+            'manunuzi' => [
+                'risiti_number' => $manunuzi?->risiti_number,
+                'id' => $manunuzi?->id,
+                'bei' => $manunuzi?->bei,
+                'bidhaa_count' => $manunuzi ? count($manunuzi->new_bidhaa ?? []) : 0,
+            ],
             'errors'  => array_slice($errors, 0, 20),
         ]);
     }

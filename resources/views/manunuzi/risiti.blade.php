@@ -73,6 +73,32 @@
                     </thead>
                     <tbody class="divide-y divide-gray-200">
                         @foreach($items as $item)
+                        @php
+                            $snapshot = $item->new_bidhaa;
+                            $snapshotLines = is_array($snapshot)
+                                ? (array_key_exists(0, $snapshot) ? $snapshot : [$snapshot])
+                                : [];
+                        @endphp
+                        @if(!empty($snapshotLines))
+                            {{-- Excel upload: one manunuzi holding many products --}}
+                            @foreach($snapshotLines as $line)
+                            <tr class="bg-white hover:bg-gray-50 transition print:hover:bg-transparent">
+                                <td class="px-6 py-5">
+                                    <div class="font-bold text-gray-900 text-base print:text-black">{{ data_get($line, 'jina', '--') }}</div>
+                                    <div class="text-gray-500 mt-1 print:text-gray-700">{{ data_get($line, 'aina', '') }} - {{ data_get($line, 'kipimo', '') }}</div>
+                                </td>
+                                <td class="px-6 py-5 text-center font-medium text-gray-700 print:text-black">
+                                    {{ number_format((float) data_get($line, 'idadi', 0), 2) }}
+                                </td>
+                                <td class="px-6 py-5 text-right font-medium text-gray-700 print:text-black">
+                                    {{ number_format((float) data_get($line, 'bei_nunua', 0), 2) }}
+                                </td>
+                                <td class="px-6 py-5 text-right font-bold text-emerald-700 text-base print:text-black">
+                                    {{ number_format((float) (data_get($line, 'gharama', (float) data_get($line, 'idadi', 0) * (float) data_get($line, 'bei_nunua', 0))), 2) }}
+                                </td>
+                            </tr>
+                            @endforeach
+                        @else
                         <tr class="bg-white hover:bg-gray-50 transition print:hover:bg-transparent">
                             <td class="px-6 py-5">
                                 <div class="font-bold text-gray-900 text-base print:text-black">{{ $item->bidhaa->jina ?? '--' }}</div>
@@ -88,6 +114,7 @@
                                 {{ number_format($item->bei, 2) }}
                             </td>
                         </tr>
+                        @endif
                         @endforeach
                     </tbody>
                 </table>

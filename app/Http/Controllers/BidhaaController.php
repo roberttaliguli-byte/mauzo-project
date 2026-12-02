@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Bidhaa;
 use App\Models\Manunuzi;
+use App\Services\ProductPurchaseRecorder;
 use App\Models\Mauzo;
 use App\Models\Madeni;
 use App\Models\Marejesho;
@@ -27,6 +28,10 @@ use Intervention\Image\Drivers\Gd\Driver;
 
 class BidhaaController extends Controller
 {
+    public function __construct(private ProductPurchaseRecorder $purchaseRecorder)
+    {
+    }
+
     private function getCurrentUser()
     {
         $user = Auth::guard('web')->user();
@@ -483,7 +488,10 @@ private function processAndStoreImage($image)
         }
 
         $validated['company_id'] = $companyId;
-        Bidhaa::create($validated);
+        $bidhaa = Bidhaa::create($validated);
+
+        // Barcode entry is also a first-time product entry: record its cost.
+        $this->purchaseRecorder->recordForNewProduct($bidhaa);
 
         return redirect()->route('bidhaa.index')
             ->with('success', 'Bidhaa mpya imehifadhiwa kwa barcode.');
@@ -600,12 +608,19 @@ private function processAndStoreImage($image)
             }
         }
 
-        Bidhaa::create($validated);
+        $bidhaa = Bidhaa::create($validated);
+
+        // First-time entry is also a purchase, so its cost is visible in manunuzi.
+        $manunuzi = $this->purchaseRecorder->recordForNewProduct($bidhaa);
 
         if ($request->ajax() || $request->wantsJson()) {
             return response()->json([
                 'success' => true,
-                'message' => 'Bidhaa imeongezwa kikamilifu!'
+                'message' => 'Bidhaa imeongezwa kikamilifu!',
+                'manunuzi' => [
+                    'risiti_number' => $manunuzi?->risiti_number,
+                    'bei' => $manunuzi?->bei,
+                ]
             ]);
         }
 
@@ -1113,6 +1128,7 @@ private function processAndStoreImage($image)
         $createdCount = 0;
         $skippedRows = 0;
         $totalRows = 0;
+        $purchaseLines = [];
 
         try {
             $file = $request->file('excel_file');
@@ -1249,6 +1265,7 @@ private function processAndStoreImage($image)
                 
                 try {
                     if ($existingProduct) {
+                        $oldIdadi = (float) $existingProduct->idadi;
                         $updateData = [
                             'idadi' => (float)$idadi,
                             'bei_nunua' => (float)$beiNunua,
@@ -1276,7 +1293,24 @@ private function processAndStoreImage($image)
                         
                         $existingProduct->update($updateData);
                         $updatedCount++;
-                        
+
+                        // The file replaces the stock level: only the increase
+                        // is a newly purchased amount (and therefore a cost).
+                        $increase = round((float) $idadi - $oldIdadi, 2);
+                        if ($increase > 0) {
+                            $purchaseLines[] = [
+                                'bidhaa_id' => $existingProduct->id,
+                                'jina' => $existingProduct->jina,
+                                'aina' => $existingProduct->aina,
+                                'kipimo' => $existingProduct->kipimo,
+                                'idadi' => $increase,
+                                'bei_nunua' => (float) $beiNunua,
+                                'bei_kuuza' => (float) $beiRejareja,
+                                'expiry' => $expiryDate,
+                                'hali' => 'iliyopo',
+                            ];
+                        }
+
                     } else {
                         $createData = [
                             'company_id' => $companyId,
@@ -1304,8 +1338,20 @@ private function processAndStoreImage($image)
                             }
                         }
                         
-                        Bidhaa::create($createData);
+                        $newBidhaa = Bidhaa::create($createData);
                         $createdCount++;
+
+                        $purchaseLines[] = [
+                            'bidhaa_id' => $newBidhaa->id,
+                            'jina' => $newBidhaa->jina,
+                            'aina' => $newBidhaa->aina,
+                            'kipimo' => $newBidhaa->kipimo,
+                            'idadi' => (float) $idadi,
+                            'bei_nunua' => (float) $beiNunua,
+                            'bei_kuuza' => (float) $beiRejareja,
+                            'expiry' => $expiryDate,
+                            'hali' => 'mpya',
+                        ];
                     }
                     
                     $successCount++;
@@ -1315,8 +1361,11 @@ private function processAndStoreImage($image)
                 }
             }
             
+            // Every product in the upload is captured in ONE manunuzi row.
+            $manunuzi = $this->purchaseRecorder->recordExcelImport($purchaseLines, $companyId);
+
             DB::commit();
-            
+
             $response = [
                 'success' => true,
                 'message' => "Upakiaji umekamilika!",
@@ -1327,6 +1376,12 @@ private function processAndStoreImage($image)
                     'totalRows' => $totalRows,
                     'updatedCount' => $updatedCount,
                     'createdCount' => $createdCount,
+                    'manunuzi' => [
+                        'risiti_number' => $manunuzi?->risiti_number,
+                        'id' => $manunuzi?->id,
+                        'bei' => $manunuzi?->bei,
+                        'bidhaa_count' => $manunuzi ? count($manunuzi->new_bidhaa ?? []) : 0,
+                    ],
                     'errors' => array_slice($errors, 0, 50)
                 ]
             ];

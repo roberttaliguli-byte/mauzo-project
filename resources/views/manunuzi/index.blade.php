@@ -24,7 +24,7 @@
 
     <!-- Hidden data -->
     <div id="bidhaa-data" style="display:none;">{{ json_encode($bidhaa->map(function($b) { return ['id' => $b->id, 'jina' => $b->jina, 'aina' => $b->aina, 'kipimo' => $b->kipimo, 'idadi' => $b->idadi, 'bei_nunua' => $b->bei_nunua, 'bei_kuuza' => $b->bei_kuuza, 'bei_uzo_jumla' => $b->bei_uzo_jumla, 'has_image' => $b->hasImage()]; })) }}</div>
-    <div id="all-manunuzi-data" style="display:none;">{{ json_encode($allManunuzi->map(function($m) { return ['id' => $m->id, 'risiti_number' => $m->risiti_number, 'bidhaa_id' => $m->bidhaa_id, 'idadi' => $m->idadi, 'bei' => $m->bei, 'unit_cost' => $m->unit_cost, 'expiry' => $m->expiry, 'saplaya' => $m->saplaya, 'simu' => $m->simu, 'mengineyo' => $m->mengineyo, 'created_at' => $m->created_at, 'created_at_formatted' => $m->created_at ? $m->created_at->format('d/m/Y') : '', 'created_time' => $m->created_at ? $m->created_at->format('H:i') : '', 'bidhaa' => $m->bidhaa ? ['id' => $m->bidhaa->id, 'jina' => $m->bidhaa->jina, 'aina' => $m->bidhaa->aina, 'kipimo' => $m->bidhaa->kipimo, 'bei_kuuza' => $m->bidhaa->bei_kuuza] : null]; })) }}</div>
+    <div id="all-manunuzi-data" style="display:none;">{{ json_encode($allManunuzi->map(function($m) { return ['id' => $m->id, 'risiti_number' => $m->risiti_number, 'bidhaa_id' => $m->bidhaa_id, 'idadi' => $m->idadi, 'bei' => $m->bei, 'unit_cost' => $m->unit_cost, 'expiry' => $m->expiry, 'saplaya' => $m->saplaya, 'simu' => $m->simu, 'mengineyo' => $m->mengineyo, 'new_bidhaa' => $m->new_bidhaa, 'is_auto_generated' => $m->is_auto_generated, 'created_at' => $m->created_at, 'created_at_formatted' => $m->created_at ? $m->created_at->format('d/m/Y') : '', 'created_time' => $m->created_at ? $m->created_at->format('H:i') : '', 'bidhaa' => $m->bidhaa ? ['id' => $m->bidhaa->id, 'jina' => $m->bidhaa->jina, 'aina' => $m->bidhaa->aina, 'kipimo' => $m->bidhaa->kipimo, 'bei_kuuza' => $m->bidhaa->bei_kuuza] : null]; })) }}</div>
 
     <div id="notification-container" class="fixed top-4 left-1/2 transform -translate-x-1/2 z-[2000] w-full max-w-sm px-4 pointer-events-none"></div>
 
@@ -417,7 +417,7 @@
             if (!searchTerm) { this.filteredData = [...this.allManunuziData]; }
             else {
                 this.filteredData = this.allManunuziData.filter(item => {
-                    const searchText = `${item.risiti_number || ''} ${item.bidhaa?.jina || ''} ${item.bidhaa?.aina || ''} ${item.saplaya || ''} ${item.simu || ''} ${item.mengineyo || ''}`.toLowerCase();
+                    const searchText = `${item.risiti_number || ''} ${item.bidhaa?.jina || ''} ${item.bidhaa?.aina || ''} ${item.saplaya || ''} ${item.simu || ''} ${item.mengineyo || ''} ${JSON.stringify(item.new_bidhaa || [])}`.toLowerCase();
                     return searchText.includes(searchTerm);
                 });
             }
@@ -446,20 +446,22 @@
                 const formattedIdadi = parseFloat(item.idadi || 0);
                 const displayIdadi = formattedIdadi % 1 === 0 ? Math.floor(formattedIdadi) : formattedIdadi.toFixed(2);
                 const risitiUrl = '/manunuzi/' + item.id + '/risiti';
+                const productName = item.bidhaa?.jina || (item.new_bidhaa?.length ? `Upakiaji wa Excel (${item.new_bidhaa.length} bidhaa)` : '--');
+                const productAina = item.bidhaa?.aina || (item.new_bidhaa?.length ? item.new_bidhaa.map(x => x.jina).join(', ') : '--');
 
                 html += `
                     <tr class="manunuzi-row hover:bg-gray-50" data-manunuzi='${JSON.stringify(item).replace(/'/g, "&#39;")}'>
                         <td class="px-4 py-2"><a href="${risitiUrl}" class="text-xs font-mono font-bold text-emerald-600 hover:underline">${this.highlightText(item.risiti_number || '--', this.currentSearchTerm)}</a></td>
                         <td class="px-4 py-2"><div class="text-xs text-gray-900">${item.created_at_formatted || ''}</div><div class="text-xs text-gray-500">${item.created_time || ''}</div></td>
-                        <td class="px-4 py-2 hidden sm:table-cell"><div class="font-medium text-gray-900 text-sm">${this.highlightText(item.bidhaa?.jina || '--', this.currentSearchTerm)}</div><div class="text-xs text-gray-500">${this.highlightText(item.bidhaa?.aina || '--', this.currentSearchTerm)}</div></td>
+                        <td class="px-4 py-2 hidden sm:table-cell"><div class="font-medium text-gray-900 text-sm">${this.highlightText(productName, this.currentSearchTerm)}</div><div class="text-xs text-gray-500">${this.highlightText(productAina, this.currentSearchTerm)}</div></td>
                         <td class="px-4 py-2 text-center"><span class="inline-flex items-center px-2 py-1 rounded text-xs font-medium bg-emerald-100 text-emerald-800">${displayIdadi}</span></td>
                         <td class="px-4 py-2 text-right"><div class="text-sm font-bold text-emerald-700">${parseFloat(item.bei || 0).toFixed(2)}</div><div class="text-xs text-gray-500">@ ${parseFloat(item.unit_cost || 0).toFixed(2)}</div></td>
                         <td class="px-4 py-2 text-right"><div class="text-sm font-bold text-green-700">${parseFloat(item.bidhaa?.bei_kuuza || 0).toFixed(2)}</div></td>
                         <td class="px-4 py-2 hidden lg:table-cell"><div class="text-xs text-gray-700">${this.highlightText(item.saplaya || '--', this.currentSearchTerm)}</div>${item.simu ? `<div class="text-xs text-gray-400">${this.highlightText(item.simu, this.currentSearchTerm)}</div>` : ''}</td>
                         ${canEdit ? `<td class="px-4 py-2 text-center print:hidden"><div class="flex justify-center space-x-2">
                             <a href="${risitiUrl}" class="text-blue-600 hover:text-blue-800" title="Risiti"><i class="fas fa-receipt"></i></a>
-                            <button class="edit-manunuzi-btn text-emerald-600 hover:text-emerald-800" data-id="${item.id}" title="Badili"><i class="fas fa-edit"></i></button>
-                            <button class="delete-manunuzi-btn text-red-600 hover:text-red-800" data-id="${item.id}" data-name="${item.bidhaa?.jina || 'Bidhaa'}" title="Futa"><i class="fas fa-trash"></i></button>
+                            ${item.is_auto_generated ? '' : `<button class="edit-manunuzi-btn text-emerald-600 hover:text-emerald-800" data-id="${item.id}" title="Badili"><i class="fas fa-edit"></i></button>`}
+                            ${item.is_auto_generated ? '' : `<button class="delete-manunuzi-btn text-red-600 hover:text-red-800" data-id="${item.id}" data-name="${item.bidhaa?.jina || 'Bidhaa'}" title="Futa"><i class="fas fa-trash"></i></button>`}
                         </div></td>` : ''}
                     </tr>`;
             });
@@ -661,7 +663,7 @@
             const start = new Date(startDate); start.setHours(0, 0, 0, 0);
             const end = new Date(endDate); end.setHours(23, 59, 59, 999);
             this.filteredData = this.allManunuziData.filter(item => { const itemDate = new Date(item.created_at); return itemDate >= start && itemDate <= end; });
-            if (this.currentSearchTerm) this.filteredData = this.filteredData.filter(item => `${item.risiti_number || ''} ${item.bidhaa?.jina || ''} ${item.bidhaa?.aina || ''} ${item.saplaya || ''} ${item.simu || ''} ${item.mengineyo || ''}`.toLowerCase().includes(this.currentSearchTerm));
+            if (this.currentSearchTerm) this.filteredData = this.filteredData.filter(item => `${item.risiti_number || ''} ${item.bidhaa?.jina || ''} ${item.bidhaa?.aina || ''} ${item.saplaya || ''} ${item.simu || ''} ${item.mengineyo || ''} ${JSON.stringify(item.new_bidhaa || [])}`.toLowerCase().includes(this.currentSearchTerm));
             this.currentPage = 1; this.renderTable(); this.updatePaginationInfo(); this.updateSearchStatus();
             const dateRangeInfo = document.getElementById('date-range-info'); const dateRangeText = document.getElementById('date-range-text');
             if (this.filteredData.length > 0) { if (dateRangeInfo) dateRangeInfo.classList.remove('hidden'); if (dateRangeText) dateRangeText.textContent = `${new Date(startDate).toLocaleDateString()} - ${new Date(endDate).toLocaleDateString()} (${this.filteredData.length} manunuzi)`; }
@@ -670,7 +672,7 @@
 
         clearDateFilter() {
             this.filteredData = [...this.allManunuziData];
-            if (this.currentSearchTerm) this.filteredData = this.filteredData.filter(item => `${item.risiti_number || ''} ${item.bidhaa?.jina || ''} ${item.bidhaa?.aina || ''} ${item.saplaya || ''} ${item.simu || ''} ${item.mengineyo || ''}`.toLowerCase().includes(this.currentSearchTerm));
+            if (this.currentSearchTerm) this.filteredData = this.filteredData.filter(item => `${item.risiti_number || ''} ${item.bidhaa?.jina || ''} ${item.bidhaa?.aina || ''} ${item.saplaya || ''} ${item.simu || ''} ${item.mengineyo || ''} ${JSON.stringify(item.new_bidhaa || [])}`.toLowerCase().includes(this.currentSearchTerm));
             this.currentPage = 1; this.renderTable(); this.updatePaginationInfo(); this.updateSearchStatus();
             document.getElementById('date-range-info')?.classList.add('hidden'); this.setDefaultDates();
         }

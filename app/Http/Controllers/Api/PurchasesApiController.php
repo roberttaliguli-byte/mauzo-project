@@ -194,6 +194,7 @@ class PurchasesApiController extends Controller
             ->where('status', 'final')
             ->find($id);
         if (!$m) return $this->err('Manunuzi haipatikani.', 404);
+        if ($m->is_auto_generated) return $this->err('Manunuzi hii imerekodiwa moja kwa moja na haiwezi kuhaririwa.', 422);
 
         $v = validator($request->all(), [
             'bidhaa_id' => 'required|exists:bidhaas,id',
@@ -259,6 +260,7 @@ class PurchasesApiController extends Controller
             ->where('status', 'final')
             ->find($id);
         if (!$m) return $this->err('Manunuzi haipatikani.', 404);
+        if ($m->is_auto_generated) return $this->err('Manunuzi hii imerekodiwa moja kwa moja na haiwezi kufutwa.', 422);
 
         return DB::transaction(function () use ($m) {
             $bidhaa = $m->bidhaa;
