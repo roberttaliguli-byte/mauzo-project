@@ -380,8 +380,8 @@ displaySalesReport(data) {
         <div class="bg-white p-3 rounded-lg border border-purple-200 shadow-sm">
             <div class="flex justify-between items-center">
                 <div>
-                    <p class="text-xs text-gray-500 mb-1">Idadi ya Mauzo</p>
-                    <p class="text-xl font-bold text-purple-700">${data.sales ? data.sales.length : 0}</p>
+                    <p class="text-xs text-gray-500 mb-1">Bidhaa Zilizouzwa</p>
+                    <p class="text-xl font-bold text-purple-700">${this.formatDecimal(data.totalItemsSold || 0)}</p>
                 </div>
                 <i class="fas fa-list text-purple-500 text-lg"></i>
             </div>
@@ -675,73 +675,103 @@ displaySalesReport(data) {
     }
 
     displayGeneralReport(data) {
-        // Summary Cards - Payment Methods
-        const summaryHtml = `
-            <div class="bg-white p-3 rounded-lg border border-amber-200 shadow-sm">
-                <div class="flex justify-between items-center">
-                    <div>
+        // Grouped summary: income, profit / costs, then stock valuation.
+        const marginPct = (data.thamaniBaada || 0) > 0
+            ? Math.max(0, Math.min(100, ((data.faidaYote || 0) / data.thamaniBaada) * 100)).toFixed(1)
+            : '0.0';
+        document.getElementById('summary-cards').innerHTML = `
+            <section class="col-span-4 bg-white border border-gray-200 rounded-lg overflow-hidden">
+                <div class="px-4 py-2 bg-amber-50 border-b border-amber-100 flex justify-between items-center gap-2">
+                    <h4 class="text-xs font-bold text-amber-800"><i class="fas fa-coins mr-1"></i> Muhtasari wa Mapato</h4>
+                    <span class="text-[10px] text-gray-500">Jumla ya Mapato: ${this.formatNumber(data.jumlaMapato || 0)} TZS</span>
+                </div>
+                <div class="p-3 grid grid-cols-2 md:grid-cols-4 gap-3">
+                    <div class="p-3 rounded-lg border border-gray-200 bg-gray-50">
                         <p class="text-xs text-gray-500 mb-1">Cash</p>
-                        <p class="text-xl font-bold text-amber-700">${this.formatNumber(data.jumlaMapatoCash || 0)}</p>
+                        <p class="text-base font-bold text-amber-700">${this.formatNumber(data.jumlaMapatoCash || 0)}</p>
                     </div>
-                    <i class="fas fa-money-bill-wave text-amber-500 text-lg"></i>
-                </div>
-            </div>
-            <div class="bg-white p-3 rounded-lg border border-blue-200 shadow-sm">
-                <div class="flex justify-between items-center">
-                    <div>
+                    <div class="p-3 rounded-lg border border-gray-200 bg-gray-50">
                         <p class="text-xs text-gray-500 mb-1">Lipa Namba</p>
-                        <p class="text-xl font-bold text-blue-700">${this.formatNumber(data.jumlaMapatoMobile || 0)}</p>
+                        <p class="text-base font-bold text-blue-700">${this.formatNumber(data.jumlaMapatoMobile || 0)}</p>
                     </div>
-                    <i class="fas fa-mobile-alt text-blue-500 text-lg"></i>
-                </div>
-            </div>
-            <div class="bg-white p-3 rounded-lg border border-green-200 shadow-sm">
-                <div class="flex justify-between items-center">
-                    <div>
+                    <div class="p-3 rounded-lg border border-gray-200 bg-gray-50">
                         <p class="text-xs text-gray-500 mb-1">Benki</p>
-                        <p class="text-xl font-bold text-green-700">${this.formatNumber(data.jumlaMapatoBank || 0)}</p>
+                        <p class="text-base font-bold text-green-700">${this.formatNumber(data.jumlaMapatoBank || 0)}</p>
                     </div>
-                    <i class="fas fa-university text-green-500 text-lg"></i>
-                </div>
-            </div>
-            <div class="bg-white p-3 rounded-lg border border-purple-200 shadow-sm">
-                <div class="flex justify-between items-center">
-                    <div>
-                        <p class="text-xs text-gray-500 mb-1">Jumla ya Mapato</p>
-                        <p class="text-xl font-bold text-purple-700">${this.formatNumber(data.jumlaMapato || 0)}</p>
+                    <div class="p-3 rounded-lg border border-amber-200 bg-amber-50">
+                        <p class="text-xs text-gray-600 mb-1">Jumla ya Mapato</p>
+                        <p class="text-base font-bold text-amber-800">${this.formatNumber(data.jumlaMapato || 0)}</p>
                     </div>
-                    <i class="fas fa-chart-line text-purple-500 text-lg"></i>
                 </div>
-            </div>
-        `;
-        document.getElementById('summary-cards').innerHTML = summaryHtml;
+            </section>
 
-        // Profit & Loss Summary
-        const profitHtml = `
-            <div class="col-span-4 grid grid-cols-2 md:grid-cols-4 gap-3 mt-2">
-                <div class="bg-emerald-50 p-3 rounded-lg border border-emerald-200">
-                    <p class="text-xs text-gray-600">Faida ya Mauzo</p>
-                    <p class="text-lg font-bold text-emerald-700">${this.formatNumber(data.faidaMauzo || 0)}</p>
+            <section class="col-span-4 bg-white border border-gray-200 rounded-lg overflow-hidden">
+                <div class="px-4 py-2 bg-emerald-50 border-b border-emerald-100">
+                    <h4 class="text-xs font-bold text-emerald-800"><i class="fas fa-chart-line mr-1"></i> Faida, Gharama na Matumizi</h4>
                 </div>
-                <div class="bg-emerald-50 p-3 rounded-lg border border-emerald-200">
-                    <p class="text-xs text-gray-600">Faida ya Marejesho</p>
-                    <p class="text-lg font-bold text-emerald-700">${this.formatNumber(data.faidaMarejesho || 0)}</p>
+                <div class="p-3 grid grid-cols-2 md:grid-cols-4 gap-3">
+                    <div class="p-3 rounded-lg border border-gray-200 bg-gray-50">
+                        <p class="text-xs text-gray-500 mb-1">Faida ya Mauzo</p>
+                        <p class="text-base font-bold text-emerald-700">${this.formatNumber(data.faidaMauzo || 0)}</p>
+                    </div>
+                    <div class="p-3 rounded-lg border border-gray-200 bg-gray-50">
+                        <p class="text-xs text-gray-500 mb-1">Faida ya Marejesho</p>
+                        <p class="text-base font-bold text-emerald-700">${this.formatNumber(data.faidaMarejesho || 0)}</p>
+                    </div>
+                    <div class="p-3 rounded-lg border border-gray-200 bg-gray-50">
+                        <p class="text-xs text-gray-500 mb-1">Matumizi</p>
+                        <p class="text-base font-bold text-red-700">${this.formatNumber(data.jumlaMatumizi || 0)}</p>
+                    </div>
+                    <div class="p-3 rounded-lg border border-gray-200 bg-gray-50">
+                        <p class="text-xs text-gray-500 mb-1">Fedha Dukani</p>
+                        <p class="text-base font-bold text-blue-700">${this.formatNumber(data.fedhaDukani || 0)}</p>
+                    </div>
+                    <div class="p-3 rounded-lg border border-gray-200 bg-gray-50">
+                        <p class="text-xs text-gray-500 mb-1">Gharama ya Manunuzi</p>
+                        <p class="text-base font-bold text-gray-800">${this.formatNumber(data.jumlaManunuzi || 0)}</p>
+                    </div>
+                    <div class="p-3 rounded-lg border border-gray-200 bg-gray-50">
+                        <p class="text-xs text-gray-500 mb-1">Gharama ya Bidhaa za Awali <span class="block text-[10px] text-gray-400">(kabla ya mfumo wa manunuzi)</span></p>
+                        <p class="text-base font-bold text-gray-800">${this.formatNumber(data.gharamaBidhaaAwali || 0)}</p>
+                    </div>
+                    <div class="p-3 rounded-lg border border-gray-200 bg-gray-50">
+                        <p class="text-xs text-gray-500 mb-1">Jumla ya Gharama ya Bidhaa</p>
+                        <p class="text-base font-bold text-gray-800">${this.formatNumber(data.gharamaBidhaaZote || 0)}</p>
+                    </div>
+                    <div class="p-3 rounded-lg border border-purple-200 bg-purple-50">
+                        <p class="text-xs text-gray-600 mb-1">Faida Halisi</p>
+                        <p class="text-base font-bold text-purple-700">${this.formatNumber(data.faidaHalisi || 0)}</p>
+                    </div>
                 </div>
-                <div class="bg-red-50 p-3 rounded-lg border border-red-200">
-                    <p class="text-xs text-gray-600">Matumizi</p>
-                    <p class="text-lg font-bold text-red-700">${this.formatNumber(data.jumlaMatumizi || 0)}</p>
+            </section>
+
+            <section class="col-span-4 bg-white border border-gray-200 rounded-lg overflow-hidden">
+                <div class="px-4 py-2 bg-gradient-to-r from-emerald-50 via-white to-amber-50 border-b border-gray-200 flex flex-wrap justify-between items-center gap-2">
+                    <h4 class="text-xs font-bold text-gray-800"><i class="fas fa-boxes mr-1 text-emerald-600"></i> Thamani ya Bidhaa Zote</h4>
+                    <span class="text-[10px] text-gray-500">Thamani ya sasa ya hisa (stock)</span>
                 </div>
-                <div class="bg-blue-50 p-3 rounded-lg border border-blue-200">
-                    <p class="text-xs text-gray-600">Fedha Dukani</p>
-                    <p class="text-lg font-bold text-blue-700">${this.formatNumber(data.fedhaDukani || 0)}</p>
+                <div class="p-3 grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div class="p-4 rounded-xl border border-gray-200 bg-gray-50">
+                        <p class="text-xs text-gray-500 mb-1">Kabla ya Mauzo (Bei ya Nunua)</p>
+                        <p class="text-lg font-bold text-gray-800 break-words">${this.formatNumber(data.thamaniKabla || 0)} TZS</p>
+                        <p class="text-[10px] text-gray-400 mt-1">Gharama ya bidhaa zilizobaki</p>
+                    </div>
+                    <div class="p-4 rounded-xl border border-gray-200 bg-gray-50">
+                        <p class="text-xs text-gray-500 mb-1">Baada ya Mauzo (Bei ya Kuuza)</p>
+                        <p class="text-lg font-bold text-blue-700 break-words">${this.formatNumber(data.thamaniBaada || 0)} TZS</p>
+                        <p class="text-[10px] text-gray-400 mt-1">Thamani ya mauzo ya bidhaa zilizobaki</p>
+                    </div>
+                    <div class="p-4 rounded-xl border border-emerald-200 bg-gradient-to-br from-emerald-50 to-white">
+                        <p class="text-xs text-gray-600 mb-1">Faida Yote</p>
+                        <p class="text-lg font-bold text-emerald-700 break-words">${this.formatNumber(data.faidaYote || 0)} TZS</p>
+                        <div class="mt-3 h-1.5 w-full bg-gray-200 rounded-full overflow-hidden">
+                            <div class="h-full bg-emerald-500 rounded-full" style="width:${marginPct}%"></div>
+                        </div>
+                        <p class="text-[10px] text-emerald-700 mt-1">${marginPct}% ya thamani baada ya mauzo</p>
+                    </div>
                 </div>
-                <div class="bg-purple-50 p-3 rounded-lg border border-purple-200 col-span-2">
-                    <p class="text-xs text-gray-600">Faida Halisi</p>
-                    <p class="text-lg font-bold text-purple-700">${this.formatNumber(data.faidaHalisi || 0)}</p>
-                </div>
-            </div>
+            </section>
         `;
-        document.getElementById('summary-cards').innerHTML += profitHtml;
 
         // Table Header - Show Mauzo and Matumizi summary
         const tableHeader = `

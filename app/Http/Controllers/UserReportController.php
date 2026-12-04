@@ -448,6 +448,7 @@ class UserReportController extends Controller
                 'debtRepayments' => $debtRepayments,
                 'allTransactions' => $allTransactions,
                 'totalSales' => $totalSales,
+                'totalItemsSold' => (float) $sales->sum('idadi'),
                 'totalDebtRepayments' => $totalDebtRepayments,
                 'grandTotal' => $grandTotal,
                 'totalCashSales' => $totalCashSales,
@@ -472,6 +473,7 @@ class UserReportController extends Controller
                 'debtRepayments' => collect([]),
                 'allTransactions' => collect([]),
                 'totalSales' => 0,
+                'totalItemsSold' => 0,
                 'totalDebtRepayments' => 0,
                 'grandTotal' => 0,
                 'totalCashSales' => 0,
@@ -760,10 +762,90 @@ class UserReportController extends Controller
         }
     }
 
+    /**
+     * Summary of product purchase costs for the general report.
+     * Read-only: it never changes the existing profit / total calculations.
+     *
+     *  - normal manunuzi and auto-generated first-entry rows -> manunuzi table
+     *    (an Excel upload is one row holding the costs of all its products)
+     *  - products entered before cost recording existed -> bidhaas.bei_nunua
+     *
+     * The per-product list stays in the Manunuzi report; here only totals are shown.
+     */
+    private function getProductCostSummary($companyId, $dateRange): array
+    {
+        // Which products already have a recorded cost (any date, incl. Excel lines)?
+        $allManunuzi = Manunuzi::where('company_id', $companyId)
+            ->get(['bidhaa_id', 'new_bidhaa']);
+
+        $coveredIds = [];
+        foreach ($allManunuzi as $row) {
+            if ($row->bidhaa_id) {
+                $coveredIds[(int) $row->bidhaa_id] = true;
+            }
+            $snapshot = $row->new_bidhaa;
+            if (is_array($snapshot) && !empty($snapshot)) {
+                $snapshotLines = array_key_exists(0, $snapshot) ? $snapshot : [$snapshot];
+                foreach ($snapshotLines as $line) {
+                    if (!empty($line['bidhaa_id'])) {
+                        $coveredIds[(int) $line['bidhaa_id']] = true;
+                    }
+                }
+            }
+        }
+
+        $jumlaManunuzi = (float) Manunuzi::where('company_id', $companyId)
+            ->where('status', 'final')
+            ->when($dateRange['start'], function ($q) use ($dateRange) {
+                $q->whereDate('created_at', '>=', $dateRange['start']->format('Y-m-d'));
+            })
+            ->when($dateRange['end'], function ($q) use ($dateRange) {
+                $q->whereDate('created_at', '<=', $dateRange['end']->format('Y-m-d'));
+            })
+            ->sum('bei');
+
+        // Products bought before the manunuzi feature: cost lives on the product.
+        // Only products with NO manunuzi record at all are counted here, so the
+        // two totals never overlap (Excel rows also carry their product ids).
+        $legacyQuery = Bidhaa::where('company_id', $companyId)->where('bei_nunua', '>', 0);
+        if (!empty($coveredIds)) {
+            $legacyQuery->whereNotIn('id', array_keys($coveredIds));
+        }
+        $gharamaAwali = (float) $legacyQuery->sum(DB::raw('idadi * bei_nunua'));
+
+        return [
+            'jumlaManunuzi' => round($jumlaManunuzi, 2),
+            'gharamaAwali' => round($gharamaAwali, 2),
+        ];
+    }
+
+    /**
+     * Current value of all products: before sale (buying price), after sale
+     * (selling price) and the resulting overall potential profit.
+     */
+    private function getStockValuation($companyId): array
+    {
+        $row = Bidhaa::where('company_id', $companyId)
+            ->selectRaw('COALESCE(SUM(idadi * bei_nunua), 0) as thamani_kabla,
+                         COALESCE(SUM(idadi * bei_kuuza), 0) as thamani_baada')
+            ->first();
+
+        $kabla = (float) ($row->thamani_kabla ?? 0);
+        $baada = (float) ($row->thamani_baada ?? 0);
+
+        return [
+            'thamaniKabla' => round($kabla, 2),
+            'thamaniBaada' => round($baada, 2),
+            'faidaYote' => round($baada - $kabla, 2),
+        ];
+    }
+
     // Get general data
     private function getGeneralData($companyId, $dateRange)
     {
         try {
+            $costData = $this->getProductCostSummary($companyId, $dateRange);
+            $valuation = $this->getStockValuation($companyId);
             // Mapato ya Mauzo by payment method
             $salesByMethod = Mauzo::where('company_id', $companyId)
                 ->when($dateRange['start'], function($q) use ($dateRange) {
@@ -932,6 +1014,12 @@ class UserReportController extends Controller
                 'faidaMauzo' => $faidaMauzo,
                 'fedhaDukani' => $fedhaDukani,
                 'faidaHalisi' => $faidaHalisi,
+                'jumlaManunuzi' => $costData['jumlaManunuzi'],
+                'gharamaBidhaaAwali' => $costData['gharamaAwali'],
+                'gharamaBidhaaZote' => round($costData['jumlaManunuzi'] + $costData['gharamaAwali'], 2),
+                'thamaniKabla' => $valuation['thamaniKabla'],
+                'thamaniBaada' => $valuation['thamaniBaada'],
+                'faidaYote' => $valuation['faidaYote'],
                 'reportTitle' => 'Ripoti ya Jumla ya Biashara',
                 'reportSubtitle' => 'Muhtasari wa shughuli zote za biashara'
             ];
@@ -957,6 +1045,12 @@ class UserReportController extends Controller
                 'faidaMauzo' => 0,
                 'fedhaDukani' => 0,
                 'faidaHalisi' => 0,
+                'jumlaManunuzi' => 0,
+                'gharamaBidhaaAwali' => 0,
+                'gharamaBidhaaZote' => 0,
+                'thamaniKabla' => 0,
+                'thamaniBaada' => 0,
+                'faidaYote' => 0,
                 'reportTitle' => 'Ripoti ya Jumla ya Biashara',
                 'reportSubtitle' => 'Muhtasari wa shughuli zote za biashara'
             ];

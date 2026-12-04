@@ -227,13 +227,13 @@
             <th>Jumla ya Mauzo</th>
             <th>Marejesho ya Madeni</th>
             <th>Jumla ya Mapato</th>
-            <th>Idadi ya Mauzo</th>
+            <th>Bidhaa Zilizouzwa</th>
         </tr>
         <tr>
             <td>{{ number_format($totalSales ?? 0, 2) }} TZS</td>
             <td>{{ number_format($totalDebtRepayments ?? 0, 2) }} TZS</td>
             <td>{{ number_format($grandTotal ?? 0, 2) }} TZS</td>
-            <td>{{ $sales ? count($sales) : 0 }}</td>
+            <td>{{ rtrim(rtrim(number_format((float) ($totalItemsSold ?? 0), 2), '0'), '.') }}</td>
         </tr>
     </table>
 
@@ -561,6 +561,38 @@
         </tr>
         <tr>
             <td style="text-align:center; font-weight:bold; font-size:14px;">{{ number_format($faidaHalisi ?? 0, 2) }} TZS</td>
+        </tr>
+    </table>
+
+    <!-- Product purchase costs (informational - does not change the totals above) -->
+    <table class="summary-table page-break-avoid" style="margin-top:8px;">
+        <tr>
+            <th>Gharama ya Manunuzi</th>
+            <th>Gharama ya Bidhaa za Awali</th>
+            <th>Jumla ya Gharama ya Bidhaa</th>
+        </tr>
+        <tr>
+            <td>{{ number_format($jumlaManunuzi ?? 0, 2) }} TZS</td>
+            <td>{{ number_format($gharamaBidhaaAwali ?? 0, 2) }} TZS</td>
+            <td>{{ number_format($gharamaBidhaaZote ?? 0, 2) }} TZS</td>
+        </tr>
+    </table>
+
+    <p style="font-size:8px; color:#555; margin-top:-6px; margin-bottom:6px;">
+        Orodha kamili ya manunuzi ipo kwenye Ripoti ya Manunuzi. Hapa kuna jumla tu.
+    </p>
+
+    <div class="section-title">Thamani ya Bidhaa Zote</div>
+    <table class="summary-table page-break-avoid">
+        <tr>
+            <th>Kabla ya Mauzo (Bei ya Nunua)</th>
+            <th>Baada ya Mauzo (Bei ya Kuuza)</th>
+            <th>Faida Yote</th>
+        </tr>
+        <tr>
+            <td>{{ number_format($thamaniKabla ?? 0, 2) }} TZS</td>
+            <td>{{ number_format($thamaniBaada ?? 0, 2) }} TZS</td>
+            <td>{{ number_format($faidaYote ?? 0, 2) }} TZS</td>
         </tr>
     </table>
 

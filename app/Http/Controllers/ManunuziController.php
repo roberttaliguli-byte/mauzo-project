@@ -635,7 +635,14 @@ class ManunuziController extends Controller
         });
     }
 
-    public function showRisiti(Manunuzi $manunuzi)
+    /**
+     * Build the data used by both the on-screen receipt and the PDF version.
+     *
+     * Excel uploads keep every product in the new_bidhaa snapshot while manual
+     * receipts keep one product per row. Here both shapes are normalised into
+     * one list so product name, type (aina) and unit (kipimo) are always shown.
+     */
+    private function buildRisitiData(Manunuzi $manunuzi): array
     {
         $companyId = $this->getCompanyId();
         abort_unless($manunuzi->company_id === $companyId, 403);
@@ -658,8 +665,44 @@ class ManunuziController extends Controller
         $total = $items->sum('bei');
         $firstItem = $items->first();
 
-        return view('manunuzi.risiti', [
+        // Normalised product lines for a clean, consistent display on all devices.
+        $displayItems = [];
+        foreach ($items as $item) {
+            $snapshot = $item->new_bidhaa;
+            $snapshotLines = is_array($snapshot)
+                ? (array_key_exists(0, $snapshot) ? $snapshot : [$snapshot])
+                : [];
+
+            if (!empty($snapshotLines)) {
+                // Excel upload: one manunuzi holding many products.
+                foreach ($snapshotLines as $line) {
+                    $qty = (float) data_get($line, 'idadi', 0);
+                    $unit = (float) data_get($line, 'bei_nunua', 0);
+                    $displayItems[] = [
+                        'jina' => data_get($line, 'jina') ?: '--',
+                        'aina' => data_get($line, 'aina') ?: '-',
+                        'kipimo' => data_get($line, 'kipimo') ?: '-',
+                        'idadi' => $qty,
+                        'bei_nunua' => $unit,
+                        'jumla' => (float) data_get($line, 'gharama', $qty * $unit),
+                    ];
+                }
+                continue;
+            }
+
+            $displayItems[] = [
+                'jina' => $item->bidhaa->jina ?? '--',
+                'aina' => $item->bidhaa->aina ?? '-',
+                'kipimo' => $item->bidhaa->kipimo ?? '-',
+                'idadi' => (float) $item->idadi,
+                'bei_nunua' => (float) $item->unit_cost,
+                'jumla' => (float) $item->bei,
+            ];
+        }
+
+        return [
             'items' => $items,
+            'displayItems' => $displayItems,
             'total' => $total,
             'supplier' => $firstItem->saplaya,
             'simu' => $firstItem->simu,
@@ -668,7 +711,34 @@ class ManunuziController extends Controller
             'company' => $firstItem->company,
             'risiti_number' => $firstItem->batch_id ?? $firstItem->risiti_number,
             'manunuzi' => $manunuzi,
-        ]);
+        ];
+    }
+
+    public function showRisiti(Manunuzi $manunuzi)
+    {
+        return view('manunuzi.risiti', $this->buildRisitiData($manunuzi));
+    }
+
+    /**
+     * View / download the receipt as a PDF.
+     * ?mode=view streams it inline (for viewing / sharing); otherwise downloads it.
+     */
+    public function printRisiti(Request $request, Manunuzi $manunuzi)
+    {
+        $data = $this->buildRisitiData($manunuzi);
+        $data['generatedAt'] = now()->format('d/m/Y H:i');
+
+        $pdf = Pdf::loadView('manunuzi.risiti-pdf', $data);
+        $pdf->setPaper('A4', 'portrait');
+
+        $safeNumber = preg_replace('/[^A-Za-z0-9_-]+/', '_', (string) $data['risiti_number']);
+        $fileName = 'Risiti_' . ($safeNumber ?: $manunuzi->id) . '.pdf';
+
+        if ($request->query('mode') === 'view') {
+            return $pdf->stream($fileName);
+        }
+
+        return $pdf->download($fileName);
     }
 
     public function risitiRegister(Request $request)
