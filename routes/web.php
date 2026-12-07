@@ -473,6 +473,7 @@ Route::prefix('stock-take')->name('stocktake.')->group(function () {
 
     Route::get('/{id}', [StockTakeController::class, 'show'])->whereNumber('id')->name('show');
     Route::get('/{id}/items', [StockTakeController::class, 'items'])->whereNumber('id')->name('items');
+    Route::get('/{id}/counts', [StockTakeController::class, 'counts'])->whereNumber('id')->name('counts');
     Route::post('/{id}/items/{itemId}/count', [StockTakeController::class, 'count'])->whereNumber(['id', 'itemId'])->name('count');
     Route::post('/{id}/sync', [StockTakeController::class, 'sync'])->whereNumber('id')->name('sync');
 

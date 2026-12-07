@@ -18,8 +18,10 @@ use Illuminate\Support\Facades\DB;
  * explicit, authorised "adjusted" / "receipt_corrected" action. Counting a
  * product only writes to stock_take_items.
  *
+ * Tofauti / Variance = Physical - System snapshot (the ledger, frozen when the take started)
  * Expected = Previous verified + Received + Customer returns - Sales - Supplier returns +/- Adjustments
- * Variance = Physical - (Expected ?? System)
+ * Expected is only a diagnostic ("Tarajio"): it explains WHY a difference exists,
+ * it never changes the reported difference, the status badge or the correction.
  */
 class StockTakeService
 {
@@ -109,11 +111,11 @@ class StockTakeService
     /* Counting                                                            */
     /* ------------------------------------------------------------------ */
 
-    public function classify(float $system, ?float $physical, bool $unavailable): string
+    public function classify(float $reference, ?float $physical, bool $unavailable): string
     {
-        if ($unavailable) return $system > self::TOL ? 'NOT_FOUND' : 'MATCHED';
+        if ($unavailable) return $reference > self::TOL ? 'NOT_FOUND' : 'MATCHED';
         if ($physical === null) return 'NOT_COUNTED';
-        $d = $physical - $system;
+        $d = $physical - $reference;
         if (abs($d) <= self::TOL) return 'MATCHED';
         return $d < 0 ? 'SHORTAGE' : 'EXCESS';
     }
@@ -145,7 +147,13 @@ class StockTakeService
         $zero = ['received' => 0.0, 'sold' => 0.0, 'returns_in' => 0.0, 'returns_out' => 0.0, 'adjustments' => 0.0];
         if (!$from) return $zero;
 
+        // Cost-only rows created when a product is entered (is_auto_generated) and
+        // unsaved draft purchases never change bidhaas.idadi, so they must NOT be
+        // treated as stock received. Counting them used to inflate "expected" and
+        // produce a fake difference even when system and physical were identical.
         $received = (float) Manunuzi::where('company_id', $companyId)->where('bidhaa_id', $bidhaaId)
+            ->where(fn ($w) => $w->where('is_auto_generated', false)->orWhereNull('is_auto_generated'))
+            ->where(fn ($w) => $w->where('status', 'final')->orWhereNull('status'))
             ->where('created_at', '>', $from)->where('created_at', '<=', $to)->sum('idadi');
 
         $sold = (float) Mauzo::where('company_id', $companyId)->where('bidhaa_id', $bidhaaId)
@@ -183,7 +191,12 @@ class StockTakeService
             }
 
             $bidhaa = Bidhaa::where('id', $item->bidhaa_id)->where('company_id', $item->company_id)->first();
-            $system = $bidhaa ? (float) $bidhaa->idadi : (float) $item->system_qty;
+            // During an open stock taking the system quantity is the snapshot stored on the
+            // take item (captured when the taking was started). The live bidhaas.idadi may still
+            // move (quick updates / receipts / sales) but those are already reflected in the
+            // "expected" calculation, so the snapshot the counters compare against must never be
+            // overwritten from the live value here.
+            $system = $item->system_qty !== null ? (float) $item->system_qty : ($bidhaa ? (float) $bidhaa->idadi : (float) $item->system_qty);
             $now    = now();
             $phys   = $unavailable ? 0.0 : round($physical, 2);
 
@@ -193,8 +206,13 @@ class StockTakeService
                 ? round($prev->physical_qty + $m['received'] + $m['returns_in'] - $m['sold'] - $m['returns_out'] + $m['adjustments'], 2)
                 : null;
 
+            // Tofauti = Halisi - Mfumo (the frozen system snapshot). This is the
+            // difference the counter sees and the one used to correct the ledger.
+            // "expected" is only a diagnostic (Tarajio) explaining WHY a difference
+            // exists - it must never change the reported difference.
             $diffSystem   = round($phys - $system, 2);
             $diffExpected = $expected !== null ? round($phys - $expected, 2) : null;
+            $variance     = $diffSystem;
 
             $item->update([
                 'purchase_price'      => $bidhaa ? (float) $bidhaa->bei_nunua : $item->purchase_price,
@@ -212,7 +230,9 @@ class StockTakeService
                 'expected_qty'        => $expected,
                 'diff_system'         => $diffSystem,
                 'diff_expected'       => $diffExpected,
-                'variance'            => $diffExpected ?? $diffSystem,
+                'variance'            => $variance,
+                // MATCHED / SHORTAGE / EXCESS describe whether the shelf agrees with the
+                // LEDGER (system snapshot), so the badge always agrees with "Tofauti".
                 'status'              => $this->classify($system, $phys, $unavailable),
                 'counted_at'          => $now,
                 'counted_by'          => $actor['name'],
@@ -241,12 +261,27 @@ class StockTakeService
         $by = $take->items()->select('status', DB::raw('count(*) c'))->groupBy('status')->pluck('c', 'status');
         $total = (int) $by->sum();
         $notCounted = (int) ($by['NOT_COUNTED'] ?? 0);
+
+        // Who counted last, and when. This travels with every counts() payload so
+        // every device polling this taking sees the same "last counted" information
+        // without a manual reload.
+        $lastItem = $take->items()
+            ->whereNotNull('counted_at')
+            ->orderByDesc('counted_at')
+            ->orderByDesc('id')
+            ->first(['product_name', 'counted_by', 'counted_at']);
+
         return [
             'total' => $total,
             'counted' => $total - $notCounted,
             'remaining' => $notCounted,
             'percent' => $total ? round(($total - $notCounted) / $total * 100) : 0,
             'by_status' => $by,
+            'last' => $lastItem ? [
+                'name' => $lastItem->product_name,
+                'counted_by' => $lastItem->counted_by,
+                'counted_at' => $lastItem->counted_at?->format('d/m/Y H:i'),
+            ] : null,
         ];
     }
 
@@ -256,7 +291,7 @@ class StockTakeService
 
     public function summary(StockTake $take): array
     {
-        $items = $take->items()->get(['status', 'variance', 'purchase_price', 'resolution']);
+        $items = $take->items()->get(['status', 'variance', 'purchase_price', 'resolution', 'expected_qty', 'system_qty']);
 
         $s = [
             'total' => $items->count(), 'counted' => 0, 'matched' => 0, 'shortage' => 0, 'excess' => 0,
@@ -275,12 +310,16 @@ class StockTakeService
                 if ($i->variance < -self::TOL) {
                     $s['shortage_qty'] += abs($i->variance);
                     $s['shortage_value'] += abs($i->variance) * $i->purchase_price;
-                    if ($i->status === 'MATCHED') $s['hidden_variance']++;
                 } elseif ($i->variance > self::TOL) {
                     $s['excess_qty'] += $i->variance;
                     $s['excess_value'] += $i->variance * $i->purchase_price;
                 }
             }
+            // Shelf and ledger agree, but the predicted quantity from the last
+            // verified count + movements does not: an unrecorded manual edit.
+            if ($i->status === 'MATCHED' && $i->expected_qty !== null
+                && abs((float) $i->expected_qty - (float) $i->system_qty) > self::TOL) $s['hidden_variance']++;
+
             if (in_array($i->resolution, ['confirmed', 'adjusted', 'receipt_corrected'], true)) $s['resolved']++;
         }
 
@@ -297,7 +336,9 @@ class StockTakeService
         if ($i->status === 'NOT_FOUND') return 'not_found';
         if ($i->variance !== null && $i->variance < -self::TOL) return 'shortage';
         if ($i->variance !== null && $i->variance > self::TOL) return 'excess';
-        if (in_array($i->status, ['SHORTAGE', 'EXCESS'], true)) return 'system_drift'; // shelf matches expected, system does not
+        // Shelf matches the ledger, but the predicted quantity differs: a hidden
+        // drift worth reviewing, even though "Tofauti" is correctly zero.
+        if ($i->expected_qty !== null && abs((float) $i->expected_qty - (float) $i->system_qty) > self::TOL) return 'system_drift';
         return null; // fully matched
     }
 
@@ -437,7 +478,11 @@ class StockTakeService
                     if ($item->adjustment_id) { $skipped[] = "{$item->product_name}: already adjusted."; continue; }
                     if ($item->status === 'NOT_COUNTED' || $item->physical_qty === null) { $skipped[] = "{$item->product_name}: not counted."; continue; }
 
-                    $delta = round($item->physical_qty - $item->system_qty, 2);
+                    // Correct the ledger by exactly the "Tofauti" the user saw:
+                    // physical - frozen system quantity. Using "expected" here would
+                    // leave the live stock wrong whenever the ledger had drifted.
+                    $ref = $item->system_qty;
+                    $delta = round($item->physical_qty - (float) $ref, 2);
                     if (abs($delta) <= self::TOL) { $skipped[] = "{$item->product_name}: nothing to adjust."; continue; }
                     if ($action === 'receipt_corrected' && $delta < 0) { $skipped[] = "{$item->product_name}: a receipt correction needs an excess."; continue; }
 

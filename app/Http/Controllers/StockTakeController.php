@@ -129,6 +129,15 @@ class StockTakeController extends Controller
         ]);
     }
 
+    /** Lightweight progress payload used by other devices for live cross-device updates. */
+    public function counts($id)
+    {
+        $a = $this->actor();
+        $take = $this->take($a, $id);
+
+        return response()->json(['success' => true, 'counts' => $this->svc->counts($take)]);
+    }
+
     public function count(Request $request, $id, $itemId)
     {
         $a = $this->actor();

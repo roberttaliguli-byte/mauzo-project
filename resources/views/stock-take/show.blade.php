@@ -145,6 +145,7 @@
             <div id="prog-bar" class="bg-gradient-to-r from-emerald-500 to-emerald-600 h-2 rounded-full transition-all duration-500"
                  style="width: {{ $counts['percent'] }}%"></div>
         </div>
+        <p id="last-counted" class="text-[10px] md:text-xs text-gray-500 mt-1.5 truncate"></p>
     </div>
 
     {{-- ===== Tabs ===== --}}
@@ -426,12 +427,14 @@
         adjusted:          'Stock imerekebishwa',
         receipt_corrected: 'Risiti imesahihishwa'
     };
-    const badge = (s) => `<span class="px-1.5 py-0.5 rounded text-[10px] font-medium whitespace-nowrap ${ST[s][1]}">${ST[s][0]}</span>`;
+    const badge = (s) => `<span class="badge px-1.5 py-0.5 rounded text-[10px] font-medium whitespace-nowrap ${ST[s][1]}">${ST[s][0]}</span>`;
     const dcls  = (v) => v == null ? '' : (v < -0.005 ? 'text-red-600' : (v > 0.005 ? 'text-blue-600' : 'text-emerald-600'));
     const sgn   = (v) => v == null ? '-' : ((v > 0 ? '+' : '') + n(v));
 
     /* ---------- Tabs ---------- */
+    let currentTab = 'count';
     function showTab(t) {
+        currentTab = t;
         document.querySelectorAll('.st-pane').forEach(p => p.classList.add('hidden'));
         $('#tab-' + t).classList.remove('hidden');
         document.querySelectorAll('.st-tab').forEach(b => {
@@ -459,10 +462,87 @@
         $('#prog-text').textContent = `${c.counted} / ${c.total} zimehesabiwa`;
         $('#prog-pct').textContent  = `${c.percent}%`;
         $('#prog-bar').style.width  = `${c.percent}%`;
+        const lc = c.last;
+        const lastEl = $('#last-counted');
+        if (lastEl) lastEl.innerHTML = lc
+            ? `Mwenye mwisho kuhesabu: <b>${esc(lc.counted_by || '—')}</b> · ${esc(lc.counted_at || '')}${lc.name ? ' — ' + esc(lc.name) : ''}`
+            : 'Bado hakuna bidhaa iliyohesabiwa.';
     }
 
     /* ---------- Count tab ---------- */
     let page = 1, last = 1, timer = null;
+    let pollTimer = null, polling = false, pollTick = 0;
+    const pendingSaves = new Set(); // ids with a save in flight - a poll must never replace them
+
+    function listQs() {
+        return `page=${page}&search=${encodeURIComponent($('#q').value)}&filter=${encodeURIComponent($('#flt').value)}`;
+    }
+
+    function elSig(el) {
+        const g = (s) => { const e = el.querySelector(s); return e ? e.textContent.trim() : ''; };
+        const phys = el.querySelector('.phys');
+        const lastC = el.querySelector('.last-counted');
+        const numSig = (v) => (v == null || v === '') ? '' : String(Number(String(v).replace(/,/g, '')));
+        return [String(el.dataset.id), g('.name'), numSig(g('.sys')), phys ? String(phys.value) : '', numSig(g('.diff')), g('.badge'), lastC ? lastC.textContent.trim() : ''].join('|');
+    }
+
+    function itemSig(i) {
+        const f = (v) => (v == null ? '' : String(v));
+        const lastC = i.counted_at ? 'Mwenye kuhesabu: ' + (i.counted_by || '—') + ' · ' + i.counted_at : 'Bado hajajathibitishwa';
+        const numSig = (v) => (v == null || v === '') ? '' : String(Number(String(v).replace(/,/g, '')));
+        const statusLabel = ST[i.status] ? ST[i.status][0] : f(i.status);
+        return [String(i.id), f(i.name), numSig(i.system), numSig(i.physical), numSig(i.diff_system), statusLabel, f(i.is_unavailable), lastC].join('|');
+    }
+
+    function replaceRow(el, i) {
+        const t = document.createElement('div');
+        t.innerHTML = rowHtml(i);
+        el.replaceWith(t.firstElementChild);
+    }
+
+    /* Live sync: other devices counting refresh this screen without a manual reload. */
+    async function pollOnce() {
+        if (readonly || polling) return;
+        polling = true;
+        try {
+            const j = await api(`${base}/items?${listQs()}`);
+            if (!j.success) return;
+            last = j.meta.last;
+            const items = j.data || [];
+            const map = new Map(items.map(i => [String(i.id), i]));
+            document.querySelectorAll('#list > .item').forEach(el => {
+                const id = String(el.dataset.id);
+                const inc = map.get(id);
+                if (!inc) { if (!pendingSaves.has(id)) el.remove(); return; }
+                const changed = elSig(el) !== itemSig(inc);
+                // Never clobber a row the local user is typing in or has just saved.
+                const busy = pendingSaves.has(id) || (document.activeElement && el.contains(document.activeElement));
+                if (changed && !busy) replaceRow(el, inc);
+            });
+            const existing = new Set([...document.querySelectorAll('#list > .item')].map(e => String(e.dataset.id)));
+            const fresh = items.filter(i => !existing.has(String(i.id)));
+            if (fresh.length && page === 1) $('#list').insertAdjacentHTML('beforeend', fresh.map(rowHtml).join(''));
+            updateCounts(j.counts);
+
+            // Report tabs are read-mostly: refresh them as well (without wiping a
+            // checker's pending selection) so other devices' counts show up there too.
+            if (currentTab !== 'count' && ++pollTick % 3 === 0 && !selectedIds().length) loadReport();
+        } catch (e) { /* polling must never interrupt the counter */ }
+        finally { polling = false; }
+    }
+
+    function onVisible() { if (!document.hidden) pollOnce(); }
+    function startPolling() {
+        stopPolling();
+        // loadList() already fetched the freshest state; don't fire an immediate
+        // poll or the two responses could race and duplicate rows.
+        pollTimer = setInterval(() => { pollOnce(); }, 2000);
+        document.addEventListener('visibilitychange', onVisible);
+    }
+    function stopPolling() {
+        if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+        document.removeEventListener('visibilitychange', onVisible);
+    }
 
     function rowHtml(i) {
         const locked = readonly || i.adjusted;
@@ -470,17 +550,20 @@
         return `<div class="item bg-white border border-gray-200 rounded-lg p-2.5 md:p-3" data-id="${i.id}">
             <div class="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4">
                 <div class="flex-1 min-w-0">
-                    <div class="font-medium text-gray-900 text-xs md:text-sm truncate">${esc(i.name)}</div>
+                    <div class="name font-medium text-gray-900 text-xs md:text-sm truncate">${esc(i.name)}</div>
                     <div class="text-[10px] md:text-xs text-gray-500">${esc([i.unit, i.category, i.barcode ? '#' + i.barcode : ''].filter(Boolean).join(' | '))}</div>
+                    <div class="last-counted text-[9px] md:text-[10px] text-gray-400 truncate">
+                        ${i.counted_at ? 'Mwenye kuhesabu: <b>' + esc(i.counted_by || '—') + '</b> · ' + esc(i.counted_at) : 'Bado hajajathibitishwa'}
+                    </div>
                 </div>
                 <div class="grid grid-cols-3 gap-2 md:gap-3 items-center text-center sm:w-80">
-                    <div><div class="text-[9px] md:text-[10px] text-gray-500">Mfumo</div><div class="text-xs md:text-sm font-semibold">${n(i.system)}</div></div>
+                    <div><div class="text-[9px] md:text-[10px] text-gray-500">Mfumo</div><div class="sys text-xs md:text-sm font-semibold">${n(i.system)}</div></div>
                     <div>
                         <div class="text-[9px] md:text-[10px] text-gray-500">Halisi</div>
                         <input type="number" inputmode="decimal" step="0.01" min="0" value="${val}" ${locked ? 'disabled' : ''}
                             class="phys w-full px-1.5 py-1 border border-gray-300 rounded text-xs md:text-sm text-center disabled:bg-gray-100 focus:ring-2 focus:ring-emerald-500">
                     </div>
-                    <div><div class="text-[9px] md:text-[10px] text-gray-500">Tofauti</div><div class="text-xs md:text-sm font-semibold ${dcls(i.diff_system)}">${sgn(i.diff_system)}</div></div>
+                    <div title="Halisi - Mfumo (Inayotarajiwa: ${sgn(i.diff_expected)})"><div class="text-[9px] md:text-[10px] text-gray-500">Tofauti</div><div class="diff text-xs md:text-sm font-semibold ${dcls(i.diff_system)}">${sgn(i.diff_system)}</div></div>
                 </div>
                 <div class="flex sm:flex-col items-center sm:items-end gap-2 justify-between">
                     ${badge(i.status)}
@@ -508,11 +591,17 @@
     }
 
     async function saveCount(el, body) {
-        const j = await api(`${base}/items/${el.dataset.id}/count`, {method: 'POST', body});
-        if (!j.success) return toast(j.message || 'Imeshindikana kuhifadhi', 'error');
-        const t = document.createElement('div'); t.innerHTML = rowHtml(j.item);
-        el.replaceWith(t.firstChild);
-        updateCounts(j.counts);
+        const id = String(el.dataset.id);
+        pendingSaves.add(id);
+        try {
+            const j = await api(`${base}/items/${id}/count`, {method: 'POST', body});
+            if (!j.success) return toast(j.message || 'Imeshindikana kuhifadhi', 'error');
+            const t = document.createElement('div'); t.innerHTML = rowHtml(j.item);
+            el.replaceWith(t.firstElementChild);
+            updateCounts(j.counts);
+        } finally {
+            pendingSaves.delete(id); // let polling resume for this row only after it is saved
+        }
     }
 
     $('#list').addEventListener('change', (e) => {
@@ -578,6 +667,7 @@
             </tr>
             <tr class="bg-gray-50/80"><td></td><td colspan="11" class="px-2 pb-2 text-[10px] md:text-xs text-gray-700">
                 <div><b class="text-emerald-700">Pendekezo:</b> ${esc(r.recommendation)}</div>
+                <div><b>Mwenye kuhesabu:</b> ${esc(r.counted_by || '—')} ${r.counted_at ? '· ' + esc(r.counted_at) : ''}</div>
                 ${r.cause ? `<div class="text-gray-500 mt-0.5"><b>Sababu:</b> ${esc(r.cause)}</div>` : ''}
                 ${r.resolution_note ? `<div class="text-gray-500 mt-0.5"><b>Kumbuka:</b> ${esc(r.resolution_note)}</div>` : ''}
             </td></tr>`;
@@ -701,7 +791,7 @@
             </div>
             ${s.hidden_variance ? `<div class="rounded-lg border border-amber-200 bg-amber-50 text-amber-900 text-xs md:text-sm p-3 flex items-start gap-2">
                 <i class="fas fa-triangle-exclamation mt-0.5"></i>
-                <span>Bidhaa ${s.hidden_variance} zinafanana na mfumo lakini chini ya inayotarajiwa. Mfumo unaweza kuficha upungufu.</span>
+                <span>Bidhaa ${s.hidden_variance} zinafanana na mfumo lakini zinatofautiana na inayotarajiwa. Angalia mauzo/manunuzi na mabadiliko ya mwongozo tangu hesabu iliyopita.</span>
             </div>` : ''}
             ${lossTable('Upungufu', g('shortage'), 'Thamani', 'text-red-700')}
             ${lossTable('Haipo dukani', g('not_found'), '', '')}
@@ -838,6 +928,7 @@
 
     showTab('count');
     loadList(true);
+    if (!readonly) startPolling();
 })();
 </script>
 @endpush

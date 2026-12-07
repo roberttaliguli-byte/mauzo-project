@@ -41,13 +41,20 @@
             </div>
             <div class="mt-3">
                 <div class="flex justify-between text-[10px] md:text-xs text-gray-600 mb-1">
-                    <span><b class="text-emerald-700">{{ $openCounts['counted'] }}</b> / {{ $openCounts['total'] }} imehesabiwa</span>
-                    <span class="text-amber-700">{{ $openCounts['remaining'] }} zimebaki</span>
+                    <span><b id="open-counted" class="text-emerald-700">{{ $openCounts['counted'] }}</b> / <span id="open-total">{{ $openCounts['total'] }}</span> imehesabiwa</span>
+                    <span class="text-amber-700"><span id="open-remaining">{{ $openCounts['remaining'] }}</span> zimebaki</span>
                 </div>
                 <div class="w-full bg-gray-100 rounded-full h-2 overflow-hidden">
-                    <div class="bg-gradient-to-r from-emerald-500 to-emerald-600 h-2 rounded-full transition-all duration-500"
+                    <div id="open-bar" class="bg-gradient-to-r from-emerald-500 to-emerald-600 h-2 rounded-full transition-all duration-500"
                          style="width: {{ $openCounts['percent'] }}%"></div>
                 </div>
+                <p id="open-last" class="text-[10px] md:text-xs text-gray-500 mt-1.5 truncate">
+                    @if ($openCounts['last'])
+                        Mwenye mwisho kuhesabu: <b class="text-gray-700">{{ $openCounts['last']['counted_by'] ?? '—' }}</b> · {{ $openCounts['last']['counted_at'] }}{{ $openCounts['last']['name'] ? ' — ' . $openCounts['last']['name'] : '' }}
+                    @else
+                        Bado hakuna bidhaa iliyohesabiwa.
+                    @endif
+                </p>
             </div>
         </div>
     @else
@@ -340,6 +347,42 @@
     document.querySelectorAll('.apply-stock').forEach((b) => {
         b.addEventListener('click', () => openModal(b));
     });
+
+    /* ----- live progress: another device counting updates this page instantly ----- */
+    @if ($open)
+    const openId = {{ $open->id }};
+    let openCountsBusy = false;
+    const clean = (v) => String(v ?? '').replace(/[<>&"']/g, '');
+    async function refreshOpenCounts() {
+        if (openCountsBusy) return;
+        openCountsBusy = true;
+        try {
+            const r = await fetch(`${base}/${openId}/counts`, {
+                headers: {
+                    'X-CSRF-TOKEN': csrf,
+                    'X-Requested-With': 'XMLHttpRequest',
+                    'Accept': 'application/json'
+                }
+            });
+            const j = await r.json();
+            if (!j.success || !j.counts) return;
+            const c = j.counts;
+            const set = (sel, v) => { const e = document.querySelector(sel); if (e) e.textContent = v; };
+            set('#open-counted', c.counted);
+            set('#open-total', c.total);
+            set('#open-remaining', c.remaining);
+            const bar = document.getElementById('open-bar');
+            if (bar) bar.style.width = c.percent + '%';
+            const el = document.getElementById('open-last');
+            if (el) el.innerHTML = c.last
+                ? `Mwenye mwisho kuhesabu: <b class="text-gray-700">${clean(c.last.counted_by || '—')}</b> · ${clean(c.last.counted_at)}${c.last.name ? ' — ' + clean(c.last.name) : ''}`
+                : 'Bado hakuna bidhaa iliyohesabiwa.';
+        } catch (e) { /* live sync must never break the page */ }
+        finally { openCountsBusy = false; }
+    }
+    setInterval(refreshOpenCounts, 2000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshOpenCounts(); });
+    @endif
 
     /* ----- small toast (matches cleanup page style) ----- */
     function toast(msg, type) {
