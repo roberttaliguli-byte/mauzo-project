@@ -89,6 +89,8 @@ Route::middleware('auth:sanctum')->group(function () {
             ->whereNumber('id');
         Route::delete('/{id}',   [ProductsApiController::class, 'destroy'])
             ->whereNumber('id');
+        Route::get('/{id}/sales-summary', [ProductsApiController::class, 'salesSummary'])
+            ->whereNumber('id');
         Route::post('/upload-excel', [ProductsApiController::class, 'uploadExcel']);
     });
 

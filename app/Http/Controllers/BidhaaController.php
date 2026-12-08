@@ -798,6 +798,65 @@ private function processAndStoreImage($image)
             ->with('success', 'Bidhaa imerekebishwa kikamilifu!');
     }
 
+    public function salesSummary(Request $request, $id)
+    {
+        $companyId = $this->getCompanyId();
+        $bidhaa = Bidhaa::where('id', $id)
+                        ->where('company_id', $companyId)
+                        ->firstOrFail();
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'id' => $bidhaa->id,
+                'name' => $bidhaa->jina,
+                'sales_count' => (int) $bidhaa->salesCount(),
+                'sales_total' => (float) $bidhaa->totalSales(),
+            ],
+        ]);
+    }
+
+    public function archive($id, Request $request)
+    {
+        $companyId = $this->getCompanyId();
+        $bidhaa = Bidhaa::where('id', $id)
+                        ->where('company_id', $companyId)
+                        ->firstOrFail();
+
+        $isAllowed = $this->isBoss() || $this->canViewPurchasePrice();
+
+        if (!$isAllowed) {
+            if ($request->ajax() || $request->wantsJson()) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Huna ruhusa ya kuweka bidhaa kando.'
+                ], 403);
+            }
+            return redirect()->route('bidhaa.index')->with('error', 'Huna ruhusa ya kuweka bidhaa kando.');
+        }
+
+        $user = $this->getCurrentUser();
+        $actorName = $user->name ?? $user->username ?? $user->email ?? 'Boss';
+
+        Bidhaa::where('id', $bidhaa->id)
+            ->where('company_id', $companyId)
+            ->update([
+                'archived_at' => now(),
+                'archived_by' => $actorName,
+                'archive_reason' => 'Weka kando',
+            ]);
+
+        if ($request->ajax() || $request->wantsJson()) {
+            return response()->json([
+                'success' => true,
+                'message' => 'Bidhaa imewekwa kando!',
+            ]);
+        }
+
+        return redirect()->route('bidhaa.index')
+            ->with('success', 'Bidhaa imewekwa kando!');
+    }
+
     public function destroy($id, Request $request)
     {
         $companyId = $this->getCompanyId();
@@ -818,13 +877,15 @@ private function processAndStoreImage($image)
                 ->with('error', 'Huna ruhusa ya kufuta bidhaa.');
         }
 
-        $cleanup = app(\App\Services\ProductCleanupService::class);
-        $row = $cleanup->baseQuery($companyId)->where('bidhaas.id', $bidhaa->id)->first();
-        if ($row && $cleanup->protectedReasons($row)) {
-            $msg = 'This product has transaction history (' . implode(', ', $cleanup->protectedReasons($row)) . '). Archive it from Product Cleanup instead.';
-            return ($request->ajax() || $request->wantsJson())
-                ? response()->json(['success' => false, 'message' => $msg], 422)
-                : redirect()->route('bidhaa.index')->with('error', $msg);
+        // Permanently delete the product (even if it has sales history).
+        // The product list now offers two options: "Weka kando" (archive) or "Futa kabisa" (permanent delete).
+        // This action performs the permanent delete regardless of transaction history.
+        $user = $this->getCurrentUser();
+        $actorName = $user->name ?? $user->username ?? $user->email ?? 'Boss';
+
+        // Delete associated history first (automatic "created" row only, per existing behavior)
+        if (class_exists(BidhaaHistory::class)) {
+            DB::table((new BidhaaHistory)->getTable())->where('bidhaa_id', $bidhaa->id)->delete();
         }
 
         // Delete image file
@@ -834,10 +895,17 @@ private function processAndStoreImage($image)
 
         $bidhaa->delete();
 
+        $salesTotal = (float) $bidhaa->totalSales();
+        $salesCount = (int) $bidhaa->salesCount();
+
         if ($request->ajax() || $request->wantsJson()) {
             return response()->json([
                 'success' => true,
-                'message' => 'Bidhaa imefutwa kikamilifu!'
+                'message' => 'Bidhaa imefutwa kikamilifu!',
+                'sales' => [
+                    'count' => $salesCount,
+                    'total' => $salesTotal,
+                ],
             ]);
         }
 

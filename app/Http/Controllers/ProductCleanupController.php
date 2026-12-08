@@ -171,8 +171,6 @@ class ProductCleanupController extends Controller
 
     public function execute(Request $request)
     {
-        if (!$this->unlocked($request)) return $this->locked();
-
         $data = $request->validate([
             'ids'        => 'required_if:select_all,0|array|min:1|max:' . self::MAX_IDS,
             'ids.*'      => 'integer',
@@ -183,11 +181,17 @@ class ProductCleanupController extends Controller
             'archived'   => 'nullable|boolean',
             'action'     => 'required|in:delete,archive',
             'reason'     => 'nullable|string|max:200',
-            'password'   => 'required|string',
+            'password'   => 'required_if:action,delete|string',
         ]);
 
-        $ok = $this->passwordOk($request);          // password is re-checked for EVERY bulk operation
-        if ($ok !== true) return response()->json(['success' => false, 'message' => $ok], 422);
+        if (!$this->unlocked($request)) return $this->locked();
+
+        // "Weka kando" (archive) is reversible, so no password confirmation is needed.
+        // The password is only required (and re-checked) for permanent deletion.
+        if ($data['action'] === 'delete') {
+            $ok = $this->passwordOk($request);
+            if ($ok !== true) return response()->json(['success' => false, 'message' => $ok], 422);
+        }
 
         $a   = $this->actor();
         $ids = $this->resolveIds($request, $a['company_id']);

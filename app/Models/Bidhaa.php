@@ -240,6 +240,26 @@ class Bidhaa extends Model
         return $this->belongsTo(\App\Models\Company::class);
     }
 
+    /**
+     * Total amount of sales (jumla) recorded for this product.
+     */
+    public function totalSales(): float
+    {
+        return (float) $this->mauzos()
+            ->where('company_id', $this->company_id)
+            ->sum('jumla');
+    }
+
+    /**
+     * Number of sales (mauzo) recorded for this product.
+     */
+    public function salesCount(): int
+    {
+        return (int) $this->mauzos()
+            ->where('company_id', $this->company_id)
+            ->count();
+    }
+
     public function histories()
     {
         return $this->hasMany(\App\Models\BidhaaHistory::class)->orderBy('created_at', 'desc');

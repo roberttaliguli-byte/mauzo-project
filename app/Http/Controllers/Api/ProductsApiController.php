@@ -200,6 +200,33 @@ class ProductsApiController extends Controller
     }
 
     /* ─────────────────────────────────────────────────────
+     | GET /api/bidhaa/{id}/sales-summary
+     | Total amount of sales (jumla) recorded for a product.
+     ───────────────────────────────────────────────────── */
+    public function salesSummary(Request $request, $id)
+    {
+        $companyId = $request->user()?->company_id;
+        if (!$companyId) return $this->err403();
+
+        $product = Bidhaa::where('company_id', $companyId)->find($id);
+        if (!$product) return $this->err('Bidhaa haipatikani.', 404);
+
+        $salesCount = (int) $product->salesCount();
+        $salesTotal = (float) $product->totalSales();
+
+        return response()->json([
+            'success' => true,
+            'data'    => [
+                'id'          => (int) $product->id,
+                'name'        => $product->jina,
+                'sales_count' => $salesCount,
+                'sales_total' => $salesTotal,
+                'total_sales' => $salesTotal,
+            ],
+        ]);
+    }
+
+    /* ─────────────────────────────────────────────────────
      | DELETE /api/bidhaa/{id}
      ───────────────────────────────────────────────────── */
     public function destroy(Request $request, $id)
@@ -213,6 +240,10 @@ class ProductsApiController extends Controller
         $product = Bidhaa::where('company_id', $companyId)->find($id);
         if (!$product) return $this->err('Bidhaa haipatikani.', 404);
 
+        // Before deleting, resolve the total amount of sales recorded for this product.
+        $salesCount = (int) $product->salesCount();
+        $salesTotal = (float) $product->totalSales();
+
         if ($product->image_path) {
             Storage::disk('public')->delete($product->image_path);
         }
@@ -221,6 +252,10 @@ class ProductsApiController extends Controller
         return response()->json([
             'success' => true,
             'message' => 'Bidhaa imefutwa!',
+            'sales' => [
+                'count' => $salesCount,
+                'total' => $salesTotal,
+            ],
         ]);
     }
 

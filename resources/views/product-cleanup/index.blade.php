@@ -181,7 +181,7 @@
                 <div id="m-body" class="space-y-2.5"></div>
                 <input id="m-reason" maxlength="200" placeholder="Sababu (si lazima)"
                        class="hidden w-full px-3 py-2.5 border border-gray-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500">
-                <div>
+                <div id="m-pw-box">
                     <label for="m-pw" class="block text-xs font-medium text-gray-700 mb-1">Weka neno la siri la Boss kuthibitisha</label>
                     <div class="relative">
                         <input id="m-pw" type="password" autocomplete="current-password"
@@ -422,7 +422,7 @@
     $('#m-cancel').addEventListener('click', closeModal);
     $('#modal-bg').addEventListener('click', closeModal);
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !modal.classList.contains('hidden')) closeModal(); });
-    const validate = () => { $('#m-go').disabled = !$('#m-pw').value || !!(pending && pending.blocked); };
+    const validate = () => { $('#m-go').disabled = !!(pending && pending.blocked) || (pending && pending.action === 'delete' && !$('#m-pw').value); };
     $('#m-pw').addEventListener('input', validate);
     $('#m-pw').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !$('#m-go').disabled) $('#m-go').click(); });
 
@@ -451,6 +451,7 @@
             if (!j.deletable.length) { blocked = true; html += '<button type="button" id="to-arch" class="w-full text-sm font-medium text-amber-700 underline">Weka kando badala yake</button>'; }
             go.textContent = 'Futa'; go.className = 'flex-1 py-3 rounded-xl text-sm font-semibold text-white bg-red-600 hover:bg-red-700 disabled:opacity-40 disabled:cursor-not-allowed';
             $('#m-reason').classList.add('hidden');
+            $('#m-pw-box').classList.remove('hidden');
         } else {
             const all = j.deletable.concat(j.protected);
             icon.className = 'w-11 h-11 shrink-0 rounded-xl flex items-center justify-center bg-amber-100 text-amber-600';
@@ -459,6 +460,8 @@
             html = box('bg-gray-50 border-gray-200 text-gray-800', all.length, 'zitawekwa kando', 'Zitaondoka kwenye orodha. Historia inabaki. Unaweza kuzirejesha.', all);
             go.textContent = 'Weka kando'; go.className = 'flex-1 py-3 rounded-xl text-sm font-semibold text-white bg-amber-500 hover:bg-amber-600 disabled:opacity-40 disabled:cursor-not-allowed';
             $('#m-reason').classList.remove('hidden');
+            // "Weka kando" (archive) is reversible → no password confirmation needed.
+            $('#m-pw-box').classList.add('hidden');
         }
         $('#m-body').innerHTML = html;
 
@@ -469,7 +472,7 @@
 
         validate();
         modal.classList.remove('hidden'); document.body.style.overflow = 'hidden';
-        setTimeout(() => $('#m-pw').focus(), 100);
+        setTimeout(() => { if (!$('#m-pw-box').classList.contains('hidden')) $('#m-pw').focus(); }, 100);
         const t = $('#to-arch'); if (t) t.addEventListener('click', () => { closeModal(); openConfirm('archive'); });
     }
     $('#btn-delete').addEventListener('click', () => openConfirm('delete'));

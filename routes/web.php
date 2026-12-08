@@ -338,6 +338,7 @@ Route::prefix('bidhaa')->group(function () {
     Route::post('/bidhaa', [BidhaaController::class, 'store'])->name('bidhaa.store');
     Route::put('/bidhaa/{id}', [BidhaaController::class, 'update'])->name('bidhaa.update');
     Route::delete('/bidhaa/{id}', [BidhaaController::class, 'destroy'])->name('bidhaa.destroy');
+    Route::post('/bidhaa/{id}/archive', [BidhaaController::class, 'archive'])->name('bidhaa.archive');
     Route::get('/bidhaa/search', [BidhaaController::class, 'searchAll'])->name('bidhaa.search');
     Route::get('/bidhaa/{id}/edit-product', [BidhaaController::class, 'editProduct'])->name('bidhaa.edit-product');
     Route::post('/bidhaa/upload-excel', [BidhaaController::class, 'uploadExcel'])->name('bidhaa.uploadExcel');
@@ -348,6 +349,7 @@ Route::prefix('bidhaa')->group(function () {
     Route::get('/bidhaa/export-details/{id}', [BidhaaController::class, 'exportProductDetails'])->name('bidhaa.export-details');
     Route::get('/bidhaa/search-products', [BidhaaController::class, 'searchProducts'])->name('bidhaa.search-products');
     Route::delete('/bidhaa/{id}/delete-image', [BidhaaController::class, 'deleteImage'])->name('bidhaa.deleteImage');
+    Route::get('/bidhaa/{id}/sales-summary', [BidhaaController::class, 'salesSummary'])->name('bidhaa.sales-summary');
     // Add this route with your other bidhaa routes
 
     // ================================

@@ -981,18 +981,28 @@
                 <p class="text-gray-700 text-sm mb-1">Una uhakika unataka kufuta?</p>
                 <p class="text-gray-900 font-medium" id="delete-product-name"></p>
                 <p class="text-gray-500 text-xs mt-2">Hatua hii haiwezi kutenduliwa</p>
+                <p class="text-gray-500 text-xs mt-2">Jumla ya mauzo: <span id="delete-sales-total" class="font-semibold text-gray-700">-</span></p>
             </div>
             <div class="flex gap-2">
                 <button id="cancel-delete"
                         class="flex-1 px-4 py-2 border border-gray-300 rounded text-gray-700 hover:bg-gray-50 text-sm">
                     Ghairi
                 </button>
+            </div>
+            <div class="flex gap-2">
+                <form id="archive-form" method="POST" class="flex-1">
+                    @csrf
+                    <button type="submit" id="btn-archive"
+                            class="w-full px-4 py-2 bg-amber-500 hover:bg-amber-600 text-white rounded text-sm font-semibold">
+                        Weka kando
+                    </button>
+                </form>
                 <form id="delete-form" method="POST" class="flex-1">
                     @csrf
                     @method('DELETE')
                     <button type="submit"
                             class="w-full px-4 py-2 bg-red-600 text-white rounded hover:bg-red-700 text-sm font-medium">
-                        Futa
+                        Futa kabisa
                     </button>
                 </form>
             </div>
@@ -1569,6 +1579,14 @@ document.addEventListener('DOMContentLoaded', function() {
         });
     }
     
+    const archiveForm = document.getElementById('archive-form');
+    if (archiveForm) {
+        archiveForm.addEventListener('submit', async function(e) {
+            e.preventDefault();
+            await submitForm(this, 'Bidhaa imewekwa kando!');
+        });
+    }
+    
     const excelForm = document.getElementById('excel-upload-form');
     if (excelForm) {
         excelForm.addEventListener('submit', async function(e) {
@@ -1987,7 +2005,34 @@ function deleteProduct(productId, productName) {
     if (!isBoss && !canEditDelete) return;
     document.getElementById('delete-product-name').textContent = productName;
     document.getElementById('delete-form').action = `/bidhaa/${productId}`;
+    document.getElementById('archive-form').action = `/bidhaa/${productId}/archive`;
     document.getElementById('delete-modal').classList.remove('hidden');
+    loadDeleteSalesTotal(productId);
+}
+
+function loadDeleteSalesTotal(productId) {
+    const salesTotalEl = document.getElementById('delete-sales-total');
+    if (!salesTotalEl) return;
+    salesTotalEl.textContent = '...';
+    fetch(`/bidhaa/${productId}/sales-summary`, {
+        headers: {
+            'X-Requested-With': 'XMLHttpRequest',
+            'Accept': 'application/json'
+        }
+    })
+    .then(response => response.ok ? response.json() : Promise.reject(new Error('Failed to load sales total')))
+    .then(data => {
+        const payload = data?.data || data || {};
+        const total = parseFloat(payload.sales_total ?? payload.total_sales ?? 0) || 0;
+        const count = parseInt(payload.sales_count ?? payload.salesCount ?? 0) || 0;
+        salesTotalEl.textContent = count > 0
+            ? `${total.toLocaleString()} TZS (${count} ${count === 1 ? 'mauzo' : 'mauzo'})`
+            : 'Hakuna mauzo';
+    })
+    .catch(error => {
+        console.error('Error loading sales total:', error);
+        salesTotalEl.textContent = '0';
+    });
 }
 
 async function submitForm(form, successMessage) {
