@@ -59,6 +59,9 @@ class ProductPurchaseRecorderTest extends TestCase
             $table->string('aina_ya_shughuli')->nullable();
             $table->text('maelezo')->nullable();
             $table->unsignedBigInteger('mtumiaji_id')->nullable();
+            $table->string('mtumiaji_jina')->nullable();
+            $table->string('mtumiaji_guard')->nullable();
+            $table->string('chanzo')->nullable();
             $table->timestamps();
         });
 

@@ -218,6 +218,15 @@
                 </button>
             </div>
             <div class="flex gap-2">
+                <div class="relative">
+                    <select id="sort-select" onchange="changeSort(this.value)"
+                            class="appearance-none h-full pl-3 pr-8 py-2 border border-gray-300 rounded text-sm bg-white text-gray-700 focus:outline-none focus:ring-1 focus:ring-emerald-500 focus:border-emerald-500">
+                        <option value="" {{ $sort === '' ? 'selected' : '' }}>Pangilia: Karibuni</option>
+                        <option value="name" {{ $sort === 'name' ? 'selected' : '' }}>Pangilia: Alfabeti (A-Z)</option>
+                        <option value="date_modified" {{ $sort === 'date_modified' ? 'selected' : '' }}>Pangilia: Tarehe iliyorekebishwa</option>
+                    </select>
+                    <i class="fas fa-chevron-down absolute right-3 top-1/2 transform -translate-y-1/2 text-gray-400 pointer-events-none text-xs"></i>
+                </div>
                 <button onclick="printCurrentView()" class="px-3 py-2 bg-emerald-600 text-white rounded hover:bg-emerald-700 text-sm font-medium">
                     <i class="fas fa-print mr-1"></i> Print
                 </button>
@@ -678,149 +687,181 @@
     <!-- TAB 4: Taarifa -->
     <div id="ripoti-tab-content" class="tab-content hidden">
         <div class="bg-white p-4 rounded-lg border border-gray-200 shadow-sm">
-            <div class="mb-4 p-3 bg-gray-50 rounded-lg border border-gray-200">
-                <div class="flex items-center justify-between mb-2">
-                    <label class="text-sm font-medium text-gray-700">
-                        <i class="fas fa-calendar-alt mr-2 text-emerald-600"></i>
-                        Chuja kwa Tarehe
-                    </label>
-                    <button id="clear-date-filter" class="text-xs text-red-600 hover:text-red-800">
-                        <i class="fas fa-times mr-1"></i> Ondoa
-                    </button>
-                </div>
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                        <label class="block text-xs text-gray-500 mb-1">Kuanzia</label>
-                        <input type="date" id="start-date" class="w-full px-3 py-2 border border-gray-300 rounded text-sm focus:outline-none focus:ring-1 focus:ring-emerald-500">
-                    </div>
-                    <div>
-                        <label class="block text-xs text-gray-500 mb-1">Mpaka</label>
-                        <input type="date" id="end-date" class="w-full px-3 py-2 border border-gray-300 rounded text-sm focus:outline-none focus:ring-1 focus:ring-emerald-500">
-                    </div>
-                </div>
-                <button id="apply-date-filter" class="mt-2 w-full px-3 py-1 bg-emerald-100 text-emerald-700 rounded text-sm hover:bg-emerald-200">
-                    <i class="fas fa-filter mr-1"></i> Tumia Filter
-                </button>
-            </div>
-
             <div class="mb-4">
-                <label class="block text-sm font-medium text-gray-700 mb-2">
-                    <i class="fas fa-search mr-2 text-emerald-600"></i>
-                    Tafuta Bidhaa
-                </label>
-                <div class="relative">
+                <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+                    <label class="block text-sm font-medium text-gray-700">
+                        <i class="fas fa-list mr-2 text-emerald-600"></i>
+                        Orodha ya Bidhaa
+                    </label>
+                    <span id="taarifa-result-count" class="text-xs text-gray-500"></span>
+                </div>
+
+                <div class="relative mb-2">
                     <input 
                         type="text" 
-                        id="product-search-input"
-                        placeholder="Andika jina, aina au barcode ya bidhaa..." 
-                        class="w-full pl-10 pr-4 py-3 border-2 border-emerald-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500"
+                        id="taarifa-search-input"
+                        placeholder="Tafuta jina, aina, kipimo au barcode..." 
+                        class="w-full pl-10 pr-10 py-2 border border-gray-300 rounded text-sm focus:outline-none focus:ring-1 focus:ring-emerald-500 focus:border-emerald-500"
                         autocomplete="off"
                     >
-                    <i class="fas fa-search absolute left-3 top-1/2 transform -translate-y-1/2 text-emerald-500"></i>
-                    <div id="search-spinner" class="absolute right-3 top-1/2 transform -translate-y-1/2 hidden">
+                    <i class="fas fa-search absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400"></i>
+                    <div id="taarifa-search-spinner" class="hidden absolute right-3 top-1/2 transform -translate-y-1/2">
                         <i class="fas fa-spinner fa-spin text-emerald-500"></i>
                     </div>
-                </div>
-                
-                <div id="search-results-dropdown" class="hidden mt-1 border-2 border-emerald-200 rounded-lg bg-white shadow-xl max-h-80 overflow-y-auto absolute z-50 w-full md:w-2/3"></div>
-                
-                <div id="selected-product-info" class="hidden mt-3 p-3 bg-emerald-50 rounded-lg border border-emerald-200">
-                    <div class="flex justify-between items-center">
-                        <div>
-                            <span class="text-xs text-emerald-700 font-medium">Bidhaa iliyochaguliwa:</span>
-                            <span id="selected-product-name" class="text-sm font-bold text-emerald-800 ml-2"></span>
-                            <span id="selected-product-details" class="text-xs text-gray-600 ml-2"></span>
-                        </div>
-                        <button id="clear-selected-product" class="text-xs text-red-600 hover:text-red-800">
-                            <i class="fas fa-times"></i> Badilisha
-                        </button>
-                    </div>
-                </div>
-            </div>
-
-            <div id="details-loading" class="hidden text-center py-8">
-                <i class="fas fa-spinner fa-spin text-3xl text-emerald-600 mb-2"></i>
-                <p class="text-gray-600">Inapakia taarifa za bidhaa...</p>
-            </div>
-
-            <div id="product-details-container" class="hidden space-y-4">
-                <div class="border-b border-gray-200 pb-3">
-                    <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center">
-                        <div>
-                            <h3 class="text-lg font-bold text-emerald-800" id="detail-jina">-</h3>
-                            <p class="text-sm text-gray-600">
-                                <span id="detail-aina">-</span> 
-                                <span id="detail-kipimo" class="ml-2 px-2 py-0.5 bg-gray-100 rounded text-xs"></span>
-                            </p>
-                            <p class="text-xs text-emerald-600 font-mono mt-1" id="detail-barcode"></p>
-                        </div>
-                        <div class="mt-2 sm:mt-0 flex gap-2">
-                            <button onclick="printProductDetails()" class="px-3 py-1 bg-emerald-600 text-white rounded hover:bg-emerald-700 text-xs font-medium">
-                                <i class="fas fa-print mr-1"></i> Chapisha
-                            </button>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
-                    <div class="bg-emerald-50 p-3 rounded-lg border border-emerald-200">
-                        <p class="text-xs text-gray-600 mb-1">Idadi Iliyopo Sasa</p>
-                        <p class="text-2xl font-bold text-emerald-700" id="stat-idadi-sasa">0</p>
-                        <p class="text-xs text-gray-500 mt-1">Kwenye stock</p>
-                    </div>
-                    <div class="bg-blue-50 p-3 rounded-lg border border-blue-200">
-                        <p class="text-xs text-gray-600 mb-1">Jumla Iliyoingizwa</p>
-                        <p class="text-2xl font-bold text-blue-700" id="stat-jumla-ingizo">0</p>
-                        <p class="text-xs text-gray-500 mt-1">Manunuzi yote</p>
-                    </div>
-                    <div class="bg-amber-50 p-3 rounded-lg border border-amber-200">
-                        <p class="text-xs text-gray-600 mb-1">Jumla Iliyouzwa</p>
-                        <p class="text-2xl font-bold text-amber-700" id="stat-jumla-mauzo">0</p>
-                        <p class="text-xs text-gray-500 mt-1">Mauzo + Kopesha</p>
-                    </div>
-                    <div class="bg-purple-50 p-3 rounded-lg border border-purple-200">
-                        <p class="text-xs text-gray-600 mb-1">Zilizobaki (Hesabu)</p>
-                        <p class="text-2xl font-bold text-purple-700" id="stat-zilizobaki">0</p>
-                        <p class="text-xs text-gray-500 mt-1">Ingizo - Mauzo</p>
-                    </div>
+                    <button id="taarifa-clear-search" class="hidden absolute right-3 top-1/2 transform -translate-y-1/2 text-gray-400 hover:text-gray-600">
+                        <i class="fas fa-times"></i>
+                    </button>
                 </div>
 
                 <div class="border border-gray-200 rounded-lg overflow-hidden">
-                    <div class="bg-gray-50 px-3 py-2 border-b border-gray-200 flex justify-between items-center">
-                        <p class="text-sm font-medium text-gray-700">
-                            <i class="fas fa-history mr-2 text-emerald-600"></i>
-                            Historia ya Shughuli
-                        </p>
-                        <div class="flex items-center gap-2">
-                            <span class="text-xs bg-emerald-100 text-emerald-800 px-2 py-1 rounded" id="history-count">Jumla: 0</span>
-                            <span class="text-xs text-gray-500" id="date-range-display"></span>
-                        </div>
-                    </div>
-                    <div class="overflow-x-auto max-h-96 overflow-y-auto">
-                        <table class="w-full text-sm">
-                            <thead class="bg-gray-50 sticky top-0">
-                                <tr>
-                                    <th class="px-3 py-2 text-left text-xs font-medium text-gray-500">Tarehe</th>
-                                    <th class="px-3 py-2 text-left text-xs font-medium text-gray-500">Aina</th>
-                                    <th class="px-3 py-2 text-right text-xs font-medium text-gray-500">Iliyoingizwa</th>
-                                    <th class="px-3 py-2 text-right text-xs font-medium text-gray-500">Iliyouzwa</th>
-                                    <th class="px-3 py-2 text-right text-xs font-medium text-gray-500">Iliyobaki</th>
-                                    <th class="px-3 py-2 text-left text-xs font-medium text-gray-500">Maelezo</th>
+                    <div class="taarifa-list-scroll max-h-72">
+                        <table class="w-full text-sm table-fixed">
+                            <thead class="sticky top-0 z-10">
+                                <tr class="bg-emerald-50 border-b border-gray-200">
+                                    <th class="w-2/5 px-3 py-2 text-left font-medium text-emerald-800">Jina</th>
+                                    <th class="w-1/5 px-3 py-2 text-left font-medium text-emerald-800">Aina</th>
+                                    <th class="w-1/5 px-3 py-2 text-left font-medium text-emerald-800">Kipimo</th>
+                                    <th class="w-1/5 px-3 py-2 text-center font-medium text-emerald-800">Idadi</th>
                                 </tr>
                             </thead>
-                            <tbody id="history-tbody" class="divide-y divide-gray-100">
-                                <tr>
-                                    <td colspan="6" class="px-3 py-4 text-center text-gray-500">Hakuna historia ya shughuli</td>
+                            <tbody id="taarifa-products-tbody" class="divide-y divide-gray-100">
+                                @forelse($taarifaBidhaa as $tb)
+                                @php
+                                    $tbIdadi = $tb->idadi % 1 == 0 ? (string)(int)$tb->idadi : number_format($tb->idadi, 2);
+                                    $tbBadge = $tb->idadi == 0 ? 'bg-gray-100 text-gray-800' : ($tb->idadi < 10 ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800');
+                                @endphp
+                                <tr class="taarifa-product-row hover:bg-emerald-50 cursor-pointer" data-id="{{ $tb->id }}"
+                                    data-product='{{ json_encode(['id' => $tb->id, 'jina' => $tb->jina, 'aina' => $tb->aina, 'kipimo' => $tb->kipimo, 'idadi' => $tb->idadi, 'barcode' => $tb->barcode], JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_TAG | JSON_HEX_AMP) }}'
+                                    onclick="selectTaarifaProduct(this)">
+                                    <td class="px-3 py-2">
+                                        <div class="font-medium text-gray-900 truncate" title="{{ $tb->jina }}">{{ $tb->jina }}</div>
+                                    </td>
+                                    <td class="px-3 py-2 text-gray-700 truncate">{{ $tb->aina }}</td>
+                                    <td class="px-3 py-2 text-gray-500 truncate">{{ $tb->kipimo ?: '--' }}</td>
+                                    <td class="px-3 py-2 text-center">
+                                        <span class="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap {{ $tbBadge }}">{{ $tbIdadi }}</span>
+                                    </td>
                                 </tr>
+                                @empty
+                                <tr>
+                                    <td colspan="4" class="px-3 py-6 text-center text-gray-500">Hakuna bidhaa bado</td>
+                                </tr>
+                                @endforelse
                             </tbody>
                         </table>
                     </div>
                 </div>
+                <p class="mt-1 text-xs text-gray-500">
+                    <i class="fas fa-info-circle mr-1"></i> Bonyeza bidhaa kuona historia yake
+                </p>
             </div>
 
-            <div id="no-product-selected" class="text-center py-8 text-gray-500">
-                <i class="fas fa-chart-bar text-3xl mb-2 text-gray-300"></i>
-                <p>Tafadhali tafuta na uchague bidhaa kuona taarifa zake</p>
+        </div>
+    </div>
+</div>
+
+<!-- Bidhaa History Modal -->
+<div id="historia-modal" class="modal fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 hidden">
+    <div class="modal-overlay absolute inset-0 bg-black opacity-50"></div>
+    <div class="modal-content bg-white rounded-lg shadow-lg w-full max-w-3xl mx-auto z-50 max-h-[92vh] overflow-y-auto">
+        <div class="sticky top-0 z-10 bg-white border-b border-gray-200 px-3 py-2 flex items-center justify-between">
+            <h3 class="text-sm font-semibold text-gray-800">
+                <i class="fas fa-history mr-2 text-emerald-600"></i> Historia ya Bidhaa
+            </h3>
+            <button onclick="closeHistoriaModal()" class="text-gray-400 hover:text-gray-600" aria-label="Funga">
+                <i class="fas fa-times"></i>
+            </button>
+        </div>
+
+        <!-- Date filter inside the modal (history can span several years) -->
+        <div class="sticky top-[41px] z-10 bg-gray-50 border-b border-gray-200 px-3 py-2 flex flex-wrap items-end gap-2">
+            <div>
+                <label class="block text-[10px] text-gray-500 mb-1">Kuanzia</label>
+                <input type="date" id="historia-start-date" class="px-2 py-1 border border-gray-300 rounded text-xs focus:outline-none focus:ring-1 focus:ring-emerald-500">
+            </div>
+            <div>
+                <label class="block text-[10px] text-gray-500 mb-1">Mpaka</label>
+                <input type="date" id="historia-end-date" class="px-2 py-1 border border-gray-300 rounded text-xs focus:outline-none focus:ring-1 focus:ring-emerald-500">
+            </div>
+            <button id="historia-apply-filter" class="px-2.5 py-1.5 bg-emerald-600 text-white rounded text-xs font-medium hover:bg-emerald-700">
+                <i class="fas fa-filter mr-1"></i> Tumia
+            </button>
+            <button id="historia-clear-filter" class="px-2.5 py-1.5 bg-gray-200 text-gray-700 rounded text-xs font-medium hover:bg-gray-300">
+                <i class="fas fa-times mr-1"></i> Ondoa
+            </button>
+        </div>
+
+        <div id="details-loading" class="hidden text-center py-8">
+            <i class="fas fa-spinner fa-spin text-3xl text-emerald-600 mb-2"></i>
+            <p class="text-gray-600">Inapakia taarifa za bidhaa...</p>
+        </div>
+
+        <div id="product-details-container" class="hidden p-3 sm:p-4 space-y-3">
+            <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
+                <div>
+                    <h4 class="text-lg font-bold text-emerald-800" id="detail-jina">-</h4>
+                    <p class="text-sm text-gray-600">
+                        <span id="detail-aina">-</span>
+                        <span id="detail-kipimo" class="ml-2 px-2 py-0.5 bg-gray-100 rounded text-xs"></span>
+                    </p>
+                    <p class="text-xs text-emerald-600 font-mono mt-1" id="detail-barcode"></p>
+                </div>
+                <button onclick="printProductDetails()" class="px-3 py-1 bg-emerald-600 text-white rounded hover:bg-emerald-700 text-xs font-medium">
+                    <i class="fas fa-print mr-1"></i> Chapisha
+                </button>
+            </div>
+
+            <div class="grid grid-cols-2 lg:grid-cols-4 gap-2">
+                <div class="bg-emerald-50 p-3 rounded-lg border border-emerald-200">
+                    <p class="text-xs text-gray-600 mb-1">Idadi Iliyopo Sasa</p>
+                    <p class="text-2xl font-bold text-emerald-700" id="stat-idadi-sasa">0</p>
+                    <p class="text-xs text-gray-500 mt-1">Kwenye stock</p>
+                </div>
+                <div class="bg-blue-50 p-3 rounded-lg border border-blue-200">
+                    <p class="text-xs text-gray-600 mb-1">Jumla Iliyoingizwa</p>
+                    <p class="text-2xl font-bold text-blue-700" id="stat-jumla-ingizo">0</p>
+                    <p class="text-xs text-gray-500 mt-1">Manunuzi yote</p>
+                </div>
+                <div class="bg-amber-50 p-3 rounded-lg border border-amber-200">
+                    <p class="text-xs text-gray-600 mb-1">Jumla Iliyouzwa</p>
+                    <p class="text-2xl font-bold text-amber-700" id="stat-jumla-mauzo">0</p>
+                    <p class="text-xs text-gray-500 mt-1">Mauzo + Kopesha</p>
+                </div>
+                <div class="bg-purple-50 p-3 rounded-lg border border-purple-200">
+                    <p class="text-xs text-gray-600 mb-1">Zilizobaki (Hesabu)</p>
+                    <p class="text-2xl font-bold text-purple-700" id="stat-zilizobaki">0</p>
+                    <p class="text-xs text-gray-500 mt-1">Ingizo - Mauzo</p>
+                </div>
+            </div>
+
+            <div class="border border-gray-200 rounded-lg overflow-hidden">
+                <div class="bg-gray-50 px-3 py-2 border-b border-gray-200 flex justify-between items-center">
+                    <p class="text-sm font-medium text-gray-700">
+                        <i class="fas fa-history mr-2 text-emerald-600"></i>
+                        Historia ya Shughuli
+                    </p>
+                    <span class="text-xs bg-emerald-100 text-emerald-800 px-2 py-1 rounded" id="history-count">Jumla: 0</span>
+                </div>
+                <div class="overflow-x-auto">
+                    <table class="w-full text-sm">
+                        <thead class="bg-gray-50">
+                            <tr>
+                                <th class="px-3 py-2 text-left text-xs font-medium text-gray-500">Tarehe</th>
+                                <th class="px-3 py-2 text-left text-xs font-medium text-gray-500">Aina</th>
+                                <th class="px-3 py-2 text-left text-xs font-medium text-gray-500 hidden sm:table-cell">Mtumiaji</th>
+                                <th class="px-3 py-2 text-right text-xs font-medium text-gray-500">Iliyoingizwa</th>
+                                <th class="px-3 py-2 text-right text-xs font-medium text-gray-500">Iliyouzwa</th>
+                                <th class="px-3 py-2 text-right text-xs font-medium text-gray-500">Iliyobaki</th>
+                                <th class="px-3 py-2 text-left text-xs font-medium text-gray-500 hidden sm:table-cell">Maelezo</th>
+                            </tr>
+                        </thead>
+                        <tbody id="history-tbody" class="divide-y divide-gray-100">
+                            <tr>
+                                <td colspan="7" class="px-3 py-4 text-center text-gray-500">Hakuna historia ya shughuli</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
             </div>
         </div>
     </div>
@@ -993,22 +1034,22 @@
     animation: fadeIn 0.3s ease-out;
 }
 
-#search-results-dropdown {
+.taarifa-list-scroll {
     max-height: 320px;
     overflow-y: auto;
     scrollbar-width: thin;
     scrollbar-color: #10b981 #f3f4f6;
 }
 
-#search-results-dropdown::-webkit-scrollbar {
+.taarifa-list-scroll::-webkit-scrollbar {
     width: 6px;
 }
 
-#search-results-dropdown::-webkit-scrollbar-track {
+.taarifa-list-scroll::-webkit-scrollbar-track {
     background: #f3f4f6;
 }
 
-#search-results-dropdown::-webkit-scrollbar-thumb {
+.taarifa-list-scroll::-webkit-scrollbar-thumb {
     background-color: #10b981;
     border-radius: 20px;
 }
@@ -1129,6 +1170,7 @@ let isBoss = document.getElementById('app-container')?.dataset.isBoss === 'true'
 let canViewPrice = document.getElementById('app-container')?.dataset.canViewPrice === 'true';
 let canEditDelete = document.getElementById('app-container')?.dataset.canEditDelete === 'true';
 let originalRows = [];
+let taarifaOriginalRows = [];
 let selectedProductId = null;
 let taarifaSearchTimeout = null;
 
@@ -1136,6 +1178,25 @@ let taarifaSearchTimeout = null;
 function formatNumber(num, decimals = 2) {
     if (num === null || num === undefined) return '0';
     return parseFloat(num).toLocaleString(undefined, { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+}
+
+function escapeHtml(value) {
+    if (value === null || value === undefined) return '';
+    return String(value).replace(/[&<>"']/g, function(char) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char];
+    });
+}
+
+// Change the Orodha ordering while keeping the current search/filter in place
+function changeSort(sortValue) {
+    const url = new URL(window.location.href);
+    if (sortValue) {
+        url.searchParams.set('sort', sortValue);
+    } else {
+        url.searchParams.delete('sort');
+    }
+    url.searchParams.delete('page');
+    window.location.href = url.toString();
 }
 
 // ===== ENHANCED IMAGE HANDLING FUNCTIONS =====
@@ -1406,31 +1467,32 @@ document.addEventListener('DOMContentLoaded', function() {
     
     // Initialize smart search for Taarifa tab
     initializeSmartSearch();
-    
-    // Date filter
-    document.getElementById('apply-date-filter')?.addEventListener('click', function() {
-        if (selectedProductId) {
-            loadProductDetails(selectedProductId);
-        } else {
-            showNotification('Tafuta na uchague bidhaa kwanza', 'warning');
-        }
-    });
-    
-    document.getElementById('clear-date-filter')?.addEventListener('click', function() {
-        document.getElementById('start-date').value = '';
-        document.getElementById('end-date').value = '';
+
+    // History date filter (inside the modal)
+    document.getElementById('historia-apply-filter')?.addEventListener('click', function() {
         if (selectedProductId) {
             loadProductDetails(selectedProductId);
         }
     });
-    
-    document.getElementById('clear-selected-product')?.addEventListener('click', function() {
-        clearSelectedProduct();
+    document.getElementById('historia-clear-filter')?.addEventListener('click', function() {
+        document.getElementById('historia-start-date').value = '';
+        document.getElementById('historia-end-date').value = '';
+        if (selectedProductId) {
+            loadProductDetails(selectedProductId);
+        }
     });
     
     // Tab handling
     const savedTab = sessionStorage.getItem('bidhaa_tab') || 'orodha';
     showTab(savedTab);
+
+    // Restore a product selected via a shared/bookmarked link
+    const linkedProductId = new URLSearchParams(window.location.search).get('product_id');
+    if (linkedProductId) {
+        selectedProductId = linkedProductId;
+        highlightSelectedTaarifaRow();
+        loadProductDetails(linkedProductId);
+    }
     
     document.querySelectorAll('.tab-button').forEach(button => {
         button.addEventListener('click', function(e) {
@@ -1449,13 +1511,17 @@ document.addEventListener('DOMContentLoaded', function() {
         document.getElementById('delete-modal').classList.add('hidden');
     });
     
-    const modals = ['edit-modal', 'delete-modal', 'image-modal'];
+    const modals = ['edit-modal', 'delete-modal', 'image-modal', 'historia-modal'];
     modals.forEach(modalId => {
         const modal = document.getElementById(modalId);
         if (modal) {
             modal.addEventListener('click', function(e) {
                 if (e.target === modal || e.target.classList.contains('modal-overlay')) {
-                    modal.classList.add('hidden');
+                    if (modalId === 'historia-modal') {
+                        closeHistoriaModal();
+                    } else {
+                        modal.classList.add('hidden');
+                    }
                 }
             });
         }
@@ -1466,6 +1532,7 @@ document.addEventListener('DOMContentLoaded', function() {
             document.getElementById('edit-modal')?.classList.add('hidden');
             document.getElementById('delete-modal')?.classList.add('hidden');
             document.getElementById('image-modal')?.classList.add('hidden');
+            closeHistoriaModal();
         }
     });
     
@@ -1575,7 +1642,13 @@ function searchAllProducts(searchTerm) {
     
     tbody.innerHTML = `<tr><td colspan="7" class="px-4 py-8 text-center text-gray-500"><i class="fas fa-spinner fa-spin text-3xl mb-2 text-emerald-500"></i><p>Inatafuta "${searchTerm}" kwenye bidhaa zote...</p></td></tr>`;
     
-    fetch(`/bidhaa/search?search=${encodeURIComponent(searchTerm)}`, {
+    const sortParam = new URLSearchParams(window.location.search).get('sort');
+    let searchUrl = `/bidhaa/search?search=${encodeURIComponent(searchTerm)}`;
+    if (sortParam) {
+        searchUrl += `&sort=${encodeURIComponent(sortParam)}`;
+    }
+
+    fetch(searchUrl, {
         headers: {
             'X-Requested-With': 'XMLHttpRequest',
             'Accept': 'application/json'
@@ -2094,126 +2167,196 @@ function showTab(tabName) {
 
 // Taarifa tab functions
 function initializeSmartSearch() {
-    const searchInput = document.getElementById('product-search-input');
-    const resultsDropdown = document.getElementById('search-results-dropdown');
-    const searchSpinner = document.getElementById('search-spinner');
+    const searchInput = document.getElementById('taarifa-search-input');
+    const clearBtn = document.getElementById('taarifa-clear-search');
     if (!searchInput) return;
+
+    // Cache the server-rendered list of all bidhaa so it can be restored instantly
+    storeTaarifaOriginalRows();
+
     searchInput.addEventListener('input', function() {
         const searchTerm = this.value.trim();
         clearTimeout(taarifaSearchTimeout);
-        if (searchTerm.length < 2) {
-            resultsDropdown.classList.add('hidden');
-            resultsDropdown.innerHTML = '';
+        if (clearBtn) clearBtn.classList.toggle('hidden', !searchTerm);
+
+        if (searchTerm.length === 0) {
+            const spinner = document.getElementById('taarifa-search-spinner');
+            if (spinner) spinner.classList.add('hidden');
+            resetTaarifaProducts();
             return;
         }
-        searchSpinner.classList.remove('hidden');
+
+        if (searchTerm.length === 1) {
+            const spinner = document.getElementById('taarifa-search-spinner');
+            if (spinner) spinner.classList.add('hidden');
+            filterTaarifaRowsClientSide(searchTerm);
+            return;
+        }
+
+        const spinner = document.getElementById('taarifa-search-spinner');
+        if (spinner) spinner.classList.remove('hidden');
         taarifaSearchTimeout = setTimeout(() => {
             searchAllProductsForTaarifa(searchTerm);
-        }, 300);
+        }, 400);
     });
-    document.addEventListener('click', function(e) {
-        if (!searchInput.contains(e.target) && !resultsDropdown.contains(e.target)) {
-            resultsDropdown.classList.add('hidden');
+
+    if (clearBtn) {
+        clearBtn.addEventListener('click', function() {
+            searchInput.value = '';
+            clearBtn.classList.add('hidden');
+            const spinner = document.getElementById('taarifa-search-spinner');
+            if (spinner) spinner.classList.add('hidden');
+            resetTaarifaProducts();
+        });
+    }
+}
+
+function storeTaarifaOriginalRows() {
+    taarifaOriginalRows = [];
+    document.querySelectorAll('#taarifa-products-tbody .taarifa-product-row').forEach(row => {
+        try {
+            taarifaOriginalRows.push(JSON.parse(row.dataset.product));
+        } catch (e) {
+            console.error('Error parsing taarifa row data', e);
         }
     });
+    updateTaarifaCount(taarifaOriginalRows.length, '');
+}
+
+function resetTaarifaProducts() {
+    renderTaarifaRows(taarifaOriginalRows);
+    updateTaarifaCount(taarifaOriginalRows.length, '');
+}
+
+function filterTaarifaRowsClientSide(term) {
+    const lower = term.toLowerCase();
+    const matches = taarifaOriginalRows.filter(product =>
+        (product.jina || '').toLowerCase().includes(lower) ||
+        (product.aina || '').toLowerCase().includes(lower) ||
+        (product.kipimo || '').toLowerCase().includes(lower) ||
+        (product.barcode || '').toLowerCase().includes(lower)
+    );
+    renderTaarifaRows(matches);
+    updateTaarifaCount(matches.length, term);
+}
+
+function updateTaarifaCount(count, term) {
+    const el = document.getElementById('taarifa-result-count');
+    if (!el) return;
+    el.textContent = term ? `Matokeo: ${count} kwa "${term}"` : `Bidhaa zote: ${count}`;
 }
 
 function searchAllProductsForTaarifa(searchTerm) {
-    const resultsDropdown = document.getElementById('search-results-dropdown');
-    const searchSpinner = document.getElementById('search-spinner');
-    fetch(`/bidhaa/search-products?q=${encodeURIComponent(searchTerm)}`, {
+    const spinner = document.getElementById('taarifa-search-spinner');
+    // Same endpoint used by Orodha: it searches across ALL bidhaa, not just the current page
+    fetch(`/bidhaa/search?search=${encodeURIComponent(searchTerm)}`, {
         headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' }
     })
     .then(response => response.json())
     .then(data => {
-        searchSpinner.classList.add('hidden');
-        if (data.success && data.data.length > 0) {
-            displaySearchResultsForTaarifa(data.data);
-        } else {
-            resultsDropdown.innerHTML = `<div class="p-4 text-center text-gray-500"><i class="fas fa-search text-2xl mb-2 text-gray-300"></i><p>Hakuna bidhaa inayolingana na "${searchTerm}"</p></div>`;
-            resultsDropdown.classList.remove('hidden');
-        }
+        if (spinner) spinner.classList.add('hidden');
+        const products = (data.success && Array.isArray(data.data)) ? data.data : [];
+        renderTaarifaRows(products);
+        updateTaarifaCount(products.length, searchTerm);
     })
     .catch(error => {
-        searchSpinner.classList.add('hidden');
-        resultsDropdown.innerHTML = `<div class="p-4 text-center text-red-500"><i class="fas fa-exclamation-triangle text-2xl mb-2"></i><p>Hitilafu ya utafutaji</p></div>`;
-        resultsDropdown.classList.remove('hidden');
+        if (spinner) spinner.classList.add('hidden');
+        console.error('Taarifa search error:', error);
+        renderTaarifaRows([]);
+        updateTaarifaCount(0, searchTerm);
     });
 }
 
-function displaySearchResultsForTaarifa(products) {
-    const resultsDropdown = document.getElementById('search-results-dropdown');
-    let html = '';
+function renderTaarifaRows(products) {
+    const tbody = document.getElementById('taarifa-products-tbody');
+    if (!tbody) return;
+
+    tbody.innerHTML = '';
+    if (!products || products.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="4" class="px-3 py-6 text-center text-gray-500">Hakuna bidhaa zinazolingana na utafutaji</td></tr>';
+        return;
+    }
+
     products.forEach(product => {
-        const stockClass = product.idadi <= 0 ? 'text-red-600' : (product.idadi < 10 ? 'text-amber-600' : 'text-emerald-600');
-        // Show image in search results
-        const imageSrc = product.image_url || product.image_base64 || '';
-        const imageHtml = imageSrc ? 
-            `<img src="${imageSrc}" class="h-8 w-8 object-cover rounded-full border border-gray-200 mr-2">` : 
-            `<div class="h-8 w-8 bg-gray-100 rounded-full flex items-center justify-center mr-2"><i class="fas fa-image text-gray-400 text-xs"></i></div>`;
-        
-        html += `<div class="search-result-item p-3 border-b border-gray-100 hover:bg-emerald-50 cursor-pointer focus:bg-emerald-50 focus:outline-none flex items-center" tabindex="0" 
-            data-id="${product.id}" 
-            data-jina="${product.jina}" 
-            data-aina="${product.aina}" 
-            data-barcode="${product.barcode || ''}" 
-            data-idadi="${product.idadi}">
-            ${imageHtml}
-            <div class="flex-1">
-                <div class="font-medium text-gray-900 text-sm">${product.jina}</div>
-                <div class="text-xs text-gray-600">${product.aina} ${product.barcode ? `#${product.barcode}` : ''}</div>
-            </div>
-            <div class="text-right">
-                <span class="text-xs font-medium ${stockClass}">${formatNumber(product.idadi, 2)}</span>
-            </div>
-        </div>`;
+        const row = document.createElement('tr');
+        row.className = 'taarifa-product-row hover:bg-emerald-50 cursor-pointer';
+        row.dataset.id = product.id;
+        row.dataset.product = JSON.stringify(product);
+        row.setAttribute('onclick', 'selectTaarifaProduct(this)');
+
+        const idadi = parseFloat(product.idadi || 0);
+        const formattedIdadi = idadi % 1 === 0 ? idadi.toString() : idadi.toFixed(2);
+        const badgeClass = idadi == 0 ? 'bg-gray-100 text-gray-800' : (idadi < 10 ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800');
+
+        row.innerHTML = `
+            <td class="px-3 py-2">
+                <div class="font-medium text-gray-900 truncate" title="${escapeHtml(product.jina || '')}">${escapeHtml(product.jina || '')}</div>
+            </td>
+            <td class="px-3 py-2 text-gray-700 truncate">${escapeHtml(product.aina || '')}</td>
+            <td class="px-3 py-2 text-gray-500 truncate">${product.kipimo ? escapeHtml(product.kipimo) : '--'}</td>
+            <td class="px-3 py-2 text-center">
+                <span class="inline-flex items-center justify-center px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap ${badgeClass}">${formattedIdadi}</span>
+            </td>
+        `;
+        tbody.appendChild(row);
     });
-    resultsDropdown.innerHTML = html;
-    resultsDropdown.classList.remove('hidden');
-    document.querySelectorAll('.search-result-item').forEach(item => {
-        item.addEventListener('click', function() { selectProductForTaarifa(this); });
-        item.addEventListener('keydown', function(e) { if (e.key === 'Enter') selectProductForTaarifa(this); });
+
+    highlightSelectedTaarifaRow();
+}
+
+function highlightSelectedTaarifaRow() {
+    document.querySelectorAll('#taarifa-products-tbody .taarifa-product-row').forEach(row => {
+        const isSelected = String(row.dataset.id) === String(selectedProductId);
+        row.classList.toggle('bg-emerald-100', isSelected);
+        row.classList.toggle('font-semibold', isSelected);
+        row.classList.toggle('hover:bg-emerald-50', !isSelected);
     });
 }
 
-function selectProductForTaarifa(element) {
+function selectTaarifaProduct(element) {
     const productId = element.dataset.id;
-    const productJina = element.dataset.jina;
-    const productAina = element.dataset.aina;
-    const productBarcode = element.dataset.barcode;
-    const productIdadi = element.dataset.idadi;
+    if (!productId) return;
     selectedProductId = productId;
-    document.getElementById('product-search-input').value = productJina;
-    document.getElementById('search-results-dropdown').classList.add('hidden');
-    document.getElementById('selected-product-info').classList.remove('hidden');
-    document.getElementById('selected-product-name').textContent = productJina;
-    document.getElementById('selected-product-details').innerHTML = `${productAina} | Idadi: ${formatNumber(productIdadi, 2)} ${productBarcode ? '| #' + productBarcode : ''}`;
+    highlightSelectedTaarifaRow();
     loadProductDetails(productId);
 }
 
-function clearSelectedProduct() {
+function closeHistoriaModal() {
+    document.getElementById('historia-modal')?.classList.add('hidden');
+    document.getElementById('details-loading')?.classList.add('hidden');
+    const startDate = document.getElementById('historia-start-date');
+    const endDate = document.getElementById('historia-end-date');
+    if (startDate) startDate.value = '';
+    if (endDate) endDate.value = '';
     selectedProductId = null;
-    document.getElementById('product-search-input').value = '';
-    document.getElementById('selected-product-info').classList.add('hidden');
-    document.getElementById('product-details-container').classList.add('hidden');
-    document.getElementById('no-product-selected').classList.remove('hidden');
+    highlightSelectedTaarifaRow();
     const url = new URL(window.location);
-    url.searchParams.delete('product_id');
-    window.history.pushState({}, '', url);
+    if (url.searchParams.has('product_id')) {
+        url.searchParams.delete('product_id');
+        window.history.pushState({}, '', url);
+    }
 }
 
 function loadProductDetails(productId) {
+    const modal = document.getElementById('historia-modal');
+    if (!modal) return;
+
     const loadingEl = document.getElementById('details-loading');
     const container = document.getElementById('product-details-container');
-    const noProduct = document.getElementById('no-product-selected');
-    const startDate = document.getElementById('start-date').value;
-    const endDate = document.getElementById('end-date').value;
-    let url = `/bidhaa/taarifa?bidhaa_id=${productId}`;
-    if (startDate) url += `&start_date=${startDate}`;
-    if (endDate) url += `&end_date=${endDate}`;
+
+    selectedProductId = productId;
+    highlightSelectedTaarifaRow();
+    modal.classList.remove('hidden');
+    modal.querySelector('.modal-content')?.scrollTo(0, 0);
     loadingEl.classList.remove('hidden');
     container.classList.add('hidden');
-    noProduct.classList.add('hidden');
+
+    const startDate = document.getElementById('historia-start-date')?.value || '';
+    const endDate = document.getElementById('historia-end-date')?.value || '';
+    let url = `/bidhaa/taarifa?bidhaa_id=${encodeURIComponent(productId)}`;
+    if (startDate) url += `&start_date=${encodeURIComponent(startDate)}`;
+    if (endDate) url += `&end_date=${encodeURIComponent(endDate)}`;
+
     fetch(url, {
         headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' }
     })
@@ -2227,13 +2370,13 @@ function loadProductDetails(productId) {
             url.searchParams.set('product_id', productId);
             window.history.pushState({}, '', url);
         } else {
+            closeHistoriaModal();
             showNotification(data.message || 'Hitilafu', 'error');
-            noProduct.classList.remove('hidden');
         }
     })
     .catch(error => {
         loadingEl.classList.add('hidden');
-        noProduct.classList.remove('hidden');
+        closeHistoriaModal();
         showNotification('Hitilafu ya mtandao', 'error');
     });
 }
@@ -2252,15 +2395,28 @@ function displayProductDetails(data) {
     document.getElementById('history-count').textContent = `Jumla: ${data.total_transactions || 0}`;
     if (data.histories && data.histories.length > 0) {
         document.getElementById('history-tbody').innerHTML = data.histories.map(h => {
-            let badgeClass = 'bg-gray-100 text-gray-800';
-            let typeText = h.aina;
-            if (h.aina === 'manunuzi') { badgeClass = 'bg-emerald-100 text-emerald-800'; typeText = 'Manunuzi'; }
-            else if (h.aina === 'mauzo') { badgeClass = 'bg-blue-100 text-blue-800'; typeText = 'Mauzo (Cash)'; }
-            else if (h.aina === 'kopesha') { badgeClass = 'bg-amber-100 text-amber-800'; typeText = 'Kopesha'; }
-            return `<tr><td class="px-3 py-2 text-xs">${h.tarehe}</td><td class="px-3 py-2"><span class="px-2 py-0.5 rounded text-xs font-medium ${badgeClass}">${typeText}</span></td><td class="px-3 py-2 text-right text-xs">${h.idadi_iliyoingizwa > 0 ? formatNumber(h.idadi_iliyoingizwa, 2) : '-'}</td><td class="px-3 py-2 text-right text-xs">${h.idadi_iliyouzwa > 0 ? formatNumber(h.idadi_iliyouzwa, 2) : '-'}</td><td class="px-3 py-2 text-right text-xs font-medium">${formatNumber(h.idadi_iliyobaki, 2)}</td><td class="px-3 py-2 text-xs">${h.maelezo || '-'}</td></tr>`;
+            const badgeMap = {
+                ingizo: ['bg-emerald-100 text-emerald-800', 'Ingizo'],
+                manunuzi: ['bg-emerald-100 text-emerald-800', 'Manunuzi'],
+                mauzo: ['bg-blue-100 text-blue-800', 'Mauzo'],
+                kopesha: ['bg-amber-100 text-amber-800', 'Kopesha'],
+                marekebisho: ['bg-purple-100 text-purple-800', 'Marekebisho'],
+                stoku: ['bg-indigo-100 text-indigo-800', 'Stoku'],
+                kufutwa: ['bg-red-100 text-red-800', 'Kufutwa'],
+            };
+            const [badgeClass, typeText] = badgeMap[h.aina] || ['bg-gray-100 text-gray-800', h.aina || '-'];
+            return `<tr>
+                <td class="px-3 py-2 text-xs whitespace-nowrap">${escapeHtml(h.tarehe || '')}</td>
+                <td class="px-3 py-2"><span class="px-2 py-0.5 rounded text-xs font-medium ${badgeClass}">${escapeHtml(typeText)}</span></td>
+                <td class="px-3 py-2 text-xs hidden sm:table-cell">${escapeHtml(h.mtumiaji || 'Mfumo')}</td>
+                <td class="px-3 py-2 text-right text-xs">${h.idadi_iliyoingizwa > 0 ? formatNumber(h.idadi_iliyoingizwa, 2) : '-'}</td>
+                <td class="px-3 py-2 text-right text-xs">${h.idadi_iliyouzwa > 0 ? formatNumber(h.idadi_iliyouzwa, 2) : '-'}</td>
+                <td class="px-3 py-2 text-right text-xs font-medium">${formatNumber(h.idadi_iliyobaki, 2)}</td>
+                <td class="px-3 py-2 text-xs hidden sm:table-cell">${escapeHtml(h.maelezo || '-')}</td>
+            </tr>`;
         }).join('');
     } else {
-        document.getElementById('history-tbody').innerHTML = `<tr><td colspan="6" class="px-3 py-4 text-center text-gray-500">Hakuna historia</td></tr>`;
+        document.getElementById('history-tbody').innerHTML = `<tr><td colspan="7" class="px-3 py-4 text-center text-gray-500">Hakuna historia</td></tr>`;
     }
 }
 
@@ -2272,7 +2428,7 @@ function printProductDetails() {
     }
     const jina = document.getElementById('detail-jina').textContent;
     const printWindow = window.open('', '_blank');
-    printWindow.document.write(`<html><head><title>Taarifa za ${jina}</title><style>body{font-family:Arial;margin:20px;}h1{color:#047857;}table{width:100%;border-collapse:collapse;}th,td{border:1px solid #ddd;padding:8px;text-align:left;}th{background:#f3f4f6;}.stats-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:20px 0;}.stat-card{border:1px solid #ddd;padding:10px;border-radius:5px;}</style></head><body><div class="header"><h1>Taarifa za Bidhaa</h1><p>Tarehe: ${new Date().toLocaleDateString()}</p></div><h2>${document.getElementById('detail-jina').textContent}</h2><p>Aina: ${document.getElementById('detail-aina').textContent}</p><div class="stats-grid"><div class="stat-card"><div>Idadi Iliyopo Sasa</div><div><b>${document.getElementById('stat-idadi-sasa').textContent}</b></div></div><div class="stat-card"><div>Jumla Iliyoingizwa</div><div><b>${document.getElementById('stat-jumla-ingizo').textContent}</b></div></div><div class="stat-card"><div>Jumla Iliyouzwa</div><div><b>${document.getElementById('stat-jumla-mauzo').textContent}</b></div></div><div class="stat-card"><div>Zilizobaki</div><div><b>${document.getElementById('stat-zilizobaki').textContent}</b></div></div></div><h3>Historia</h3><table><thead><tr><th>Tarehe</th><th>Aina</th><th>Iliyoingizwa</th><th>Iliyouzwa</th><th>Iliyobaki</th><th>Maelezo</th></tr></thead><tbody>${Array.from(document.querySelectorAll('#history-tbody tr')).map(row => row.outerHTML).join('')}</tbody></table></body></html>`);
+    printWindow.document.write(`<html><head><title>Taarifa za ${jina}</title><style>body{font-family:Arial;margin:20px;}h1{color:#047857;}table{width:100%;border-collapse:collapse;}th,td{border:1px solid #ddd;padding:8px;text-align:left;}th{background:#f3f4f6;}.stats-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:20px 0;}.stat-card{border:1px solid #ddd;padding:10px;border-radius:5px;}</style></head><body><div class="header"><h1>Taarifa za Bidhaa</h1><p>Tarehe: ${new Date().toLocaleDateString()}</p></div><h2>${document.getElementById('detail-jina').textContent}</h2><p>Aina: ${document.getElementById('detail-aina').textContent}</p><div class="stats-grid"><div class="stat-card"><div>Idadi Iliyopo Sasa</div><div><b>${document.getElementById('stat-idadi-sasa').textContent}</b></div></div><div class="stat-card"><div>Jumla Iliyoingizwa</div><div><b>${document.getElementById('stat-jumla-ingizo').textContent}</b></div></div><div class="stat-card"><div>Jumla Iliyouzwa</div><div><b>${document.getElementById('stat-jumla-mauzo').textContent}</b></div></div><div class="stat-card"><div>Zilizobaki</div><div><b>${document.getElementById('stat-zilizobaki').textContent}</b></div></div></div><h3>Historia</h3><table><thead><tr><th>Tarehe</th><th>Aina</th><th>Mtumiaji</th><th>Iliyoingizwa</th><th>Iliyouzwa</th><th>Iliyobaki</th><th>Maelezo</th></tr></thead><tbody>${Array.from(document.querySelectorAll('#history-tbody tr')).map(row => row.outerHTML).join('')}</tbody></table></body></html>`);
     printWindow.document.close();
     printWindow.print();
 }

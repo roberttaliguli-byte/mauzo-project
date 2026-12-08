@@ -18,10 +18,12 @@ use Illuminate\Support\Facades\DB;
  * explicit, authorised "adjusted" / "receipt_corrected" action. Counting a
  * product only writes to stock_take_items.
  *
- * Tofauti / Variance = Physical - System snapshot (the ledger, frozen when the take started)
+ * Tofauti / Variance = Physical - System quantity (the live bidhaas.idadi shown on the
+ *   Bidhaa Orodha page, kept in sync for an open take via refreshSystemQuantities()).
  * Expected = Previous verified + Received + Customer returns - Sales - Supplier returns +/- Adjustments
  * Expected is only a diagnostic ("Tarajio"): it explains WHY a difference exists,
  * it never changes the reported difference, the status badge or the correction.
+ * Closed takes keep their recorded numbers as a historical record.
  */
 class StockTakeService
 {
@@ -105,6 +107,59 @@ class StockTakeService
             });
 
         return $added;
+    }
+
+    /**
+     * Keep "Mfumo" equal to the live bidhaas.idadi shown on the Bidhaa Orodha page.
+     *
+     * Sales, purchases, quick updates and imports can change stock after a taking
+     * has started. Comparing the shelf against the start-of-session snapshot then
+     * shows a quantity that no longer exists in the system. For an OPEN take we
+     * therefore refresh system_qty from the live product and recompute the derived
+     * difference/status of already counted items. Closed takes are never touched.
+     */
+    public function refreshSystemQuantities(StockTake $take): int
+    {
+        if (!$take->isOpen()) {
+            return 0;
+        }
+
+        // Only rows whose live quantity has moved need writing. Archived/deleted
+        // products keep their last known system quantity.
+        $stale = StockTakeItem::query()
+            ->join('bidhaas', function ($join) use ($take) {
+                $join->on('bidhaas.id', '=', 'stock_take_items.bidhaa_id')
+                    ->where('bidhaas.company_id', '=', $take->company_id)
+                    ->whereNull('bidhaas.archived_at');
+            })
+            ->where('stock_take_items.stock_take_id', $take->id)
+            ->whereColumn('stock_take_items.system_qty', '!=', 'bidhaas.idadi')
+            ->select(
+                'stock_take_items.id',
+                'stock_take_items.physical_qty',
+                'stock_take_items.is_unavailable',
+                'stock_take_items.adjustment_id',
+                'bidhaas.idadi as live_idadi'
+            )
+            ->get();
+
+        $changed = 0;
+        foreach ($stale as $row) {
+            $system = round((float) $row->live_idadi, 2);
+            $update = ['system_qty' => $system];
+
+            if ($row->physical_qty !== null && !$row->adjustment_id) {
+                $physical = (float) $row->physical_qty;
+                $update['diff_system'] = round($physical - $system, 2);
+                $update['variance'] = $update['diff_system'];
+                $update['status'] = $this->classify($system, $physical, (bool) $row->is_unavailable);
+            }
+
+            StockTakeItem::whereKey($row->id)->update($update);
+            $changed++;
+        }
+
+        return $changed;
     }
 
     /* ------------------------------------------------------------------ */
@@ -191,12 +246,11 @@ class StockTakeService
             }
 
             $bidhaa = Bidhaa::where('id', $item->bidhaa_id)->where('company_id', $item->company_id)->first();
-            // During an open stock taking the system quantity is the snapshot stored on the
-            // take item (captured when the taking was started). The live bidhaas.idadi may still
-            // move (quick updates / receipts / sales) but those are already reflected in the
-            // "expected" calculation, so the snapshot the counters compare against must never be
-            // overwritten from the live value here.
-            $system = $item->system_qty !== null ? (float) $item->system_qty : ($bidhaa ? (float) $bidhaa->idadi : (float) $item->system_qty);
+            // "Mfumo" is the CURRENT system quantity the user sees on the Bidhaa
+            // Orodha page. Stock may have moved since this take started, so always
+            // follow the live bidhaas.idadi (the item value is only a fallback for
+            // products that no longer exist).
+            $system = $bidhaa ? round((float) $bidhaa->idadi, 2) : (float) $item->system_qty;
             $now    = now();
             $phys   = $unavailable ? 0.0 : round($physical, 2);
 
@@ -206,10 +260,10 @@ class StockTakeService
                 ? round($prev->physical_qty + $m['received'] + $m['returns_in'] - $m['sold'] - $m['returns_out'] + $m['adjustments'], 2)
                 : null;
 
-            // Tofauti = Halisi - Mfumo (the frozen system snapshot). This is the
-            // difference the counter sees and the one used to correct the ledger.
-            // "expected" is only a diagnostic (Tarajio) explaining WHY a difference
-            // exists - it must never change the reported difference.
+            // Tofauti = Halisi - Mfumo (the current system quantity, matching Orodha).
+            // This is the difference the counter sees and the one used to correct the
+            // ledger. "expected" is only a diagnostic (Tarajio) explaining WHY a
+            // difference exists - it must never change the reported difference.
             $diffSystem   = round($phys - $system, 2);
             $diffExpected = $expected !== null ? round($phys - $expected, 2) : null;
             $variance     = $diffSystem;
@@ -232,7 +286,7 @@ class StockTakeService
                 'diff_expected'       => $diffExpected,
                 'variance'            => $variance,
                 // MATCHED / SHORTAGE / EXCESS describe whether the shelf agrees with the
-                // LEDGER (system snapshot), so the badge always agrees with "Tofauti".
+                // current system quantity, so the badge always agrees with "Tofauti".
                 'status'              => $this->classify($system, $phys, $unavailable),
                 'counted_at'          => $now,
                 'counted_by'          => $actor['name'],
@@ -344,6 +398,10 @@ class StockTakeService
 
     public function report(StockTake $take): array
     {
+        if ($take->isOpen()) {
+            $this->refreshSystemQuantities($take);
+        }
+
         $rows = [];
         foreach ($take->items()->orderBy('product_name')->get() as $i) {
             $g = $this->group($i);
@@ -492,7 +550,15 @@ class StockTakeService
                     $old = (float) $bidhaa->idadi;
                     $new = max(0, round($old + $delta, 2));
 
-                    $bidhaa->update(['idadi' => $new, 'updated_by' => $actor['name']]); // model hook writes stock history
+                    Bidhaa::setHistoryContext([
+                        'source' => 'Stoku',
+                        'actor' => ['id' => $actor['id'], 'name' => $actor['name'], 'guard' => $actor['guard']],
+                    ]);
+                    try {
+                        $bidhaa->update(['idadi' => $new, 'updated_by' => $actor['name']]); // model hook writes stock history
+                    } finally {
+                        Bidhaa::clearHistoryContext();
+                    }
 
                     $adj = StockAdjustment::create([
                         'company_id' => $take->company_id, 'bidhaa_id' => $bidhaa->id,
@@ -544,12 +610,17 @@ class StockTakeService
     /* ------------------------------------------------------------------ */
 
     /**
-     * Value comparison for one session, computed from the frozen item snapshots
-     * (system_qty / physical_qty at count time), NEVER from live bidhaas.idadi.
+     * Value comparison for one session, computed from the item snapshots
+     * (system_qty / physical_qty at count time). For an open take system_qty is
+     * first refreshed from live bidhaas.idadi so the values agree with Orodha.
      * Counted items only (physical_qty not null); purchase price, not selling price.
      */
     public function valueComparison(StockTake $take): array
     {
+        if ($take->isOpen()) {
+            $this->refreshSystemQuantities($take);
+        }
+
         $rows = $take->items()->get(['system_qty', 'physical_qty', 'purchase_price']);
 
         $sys = 0.0; $cnt = 0.0; $uncountedValue = 0.0;
@@ -649,7 +720,15 @@ class StockTakeService
                 if (!$bidhaa) { $missing++; continue; }
 
                 $new = max(0, round((float) $item->physical_qty, 2));
-                $bidhaa->update(['idadi' => $new, 'updated_by' => $actor['name']]); // model hook writes stock history
+                Bidhaa::setHistoryContext([
+                    'source' => 'Stoku',
+                    'actor' => ['id' => $actor['id'], 'name' => $actor['name'], 'guard' => $actor['guard']],
+                ]);
+                try {
+                    $bidhaa->update(['idadi' => $new, 'updated_by' => $actor['name']]); // model hook writes stock history
+                } finally {
+                    Bidhaa::clearHistoryContext();
+                }
                 $updated++;
             }
 

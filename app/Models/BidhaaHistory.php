@@ -24,6 +24,9 @@ class BidhaaHistory extends Model
         'aina_ya_shughuli',
         'maelezo',
         'mtumiaji_id',
+        'mtumiaji_jina',
+        'mtumiaji_guard',
+        'chanzo',
     ];
 
     protected $casts = [

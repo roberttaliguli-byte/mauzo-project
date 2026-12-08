@@ -60,6 +60,9 @@ class StockTakeCalculationTest extends TestCase
             $t->string('aina_ya_shughuli')->nullable();
             $t->text('maelezo')->nullable();
             $t->unsignedBigInteger('mtumiaji_id')->nullable();
+            $t->string('mtumiaji_jina')->nullable();
+            $t->string('mtumiaji_guard')->nullable();
+            $t->string('chanzo')->nullable();
             $t->timestamps();
         });
 
@@ -189,7 +192,7 @@ class StockTakeCalculationTest extends TestCase
         return ['id' => 1, 'company_id' => $c->id, 'guard' => 'web', 'name' => $name, 'is_boss' => true];
     }
 
-    public function test_counting_never_changes_the_system_snapshot_or_the_live_stock(): void
+    public function test_counting_uses_live_idadi_and_never_changes_the_live_stock(): void
     {
         $company = $this->company();
         $product = $this->product($company, 40);
@@ -199,17 +202,47 @@ class StockTakeCalculationTest extends TestCase
         $item = $take->items()->firstOrFail();
         $this->assertEquals(40, (float) $item->system_qty);
 
-        // Another device records a sale after the snapshot was taken: live stock
-        // moves to 39, but the snapshot the counters compare against must stay 40.
+        // Another device records a sale after the take started. The "Mfumo" shown
+        // in stock taking must follow the live Orodha quantity, not the old snapshot.
         $product->update(['idadi' => 39]);
 
         $saved = $this->svc->saveCount($item->id, 39.0, false, $actor);
 
-        $this->assertEquals(40, (float) $saved->system_qty, 'snapshot must not follow live idadi');
+        $this->assertEquals(39, (float) $saved->system_qty, 'Mfumo must match live idadi');
         $this->assertEquals(39, (float) $product->fresh()->idadi, 'counting must not write bidhaas.idadi');
         $this->assertEquals(39, (float) $saved->physical_qty);
-        $this->assertEquals(-1, (float) $saved->diff_system);
-        $this->assertSame('SHORTAGE', $saved->status);
+        $this->assertEquals(0, (float) $saved->diff_system);
+        $this->assertSame('MATCHED', $saved->status);
+    }
+
+    public function test_refresh_keeps_open_take_in_step_with_orodha_and_recomputes_counts(): void
+    {
+        $company = $this->company();
+        $product = $this->product($company, 40);
+        $actor = $this->actor($company);
+
+        $take = $this->svc->start($actor, null, null);
+        $item = $take->items()->firstOrFail();
+        $this->svc->saveCount($item->id, 40.0, false, $actor);
+        $this->assertSame('MATCHED', $item->fresh()->status);
+
+        // A quick update in the Bidhaa page changes the live stock after counting.
+        $product->update(['idadi' => 38]);
+
+        $changed = $this->svc->refreshSystemQuantities($take->fresh());
+        $fresh = $item->fresh();
+
+        $this->assertSame(1, $changed);
+        $this->assertEquals(38, (float) $fresh->system_qty);
+        $this->assertEquals(2, (float) $fresh->diff_system);
+        $this->assertSame('EXCESS', $fresh->status);
+        $this->assertEquals(38, (float) $product->fresh()->idadi);
+
+        // A closed take is a historical record and must not be rewritten.
+        $this->svc->close($take->fresh(), $actor, true);
+        $product->update(['idadi' => 10]);
+        $this->svc->refreshSystemQuantities($take->fresh());
+        $this->assertEquals(38, (float) $item->fresh()->system_qty);
     }
 
     public function test_counts_reports_who_counted_last_and_when(): void

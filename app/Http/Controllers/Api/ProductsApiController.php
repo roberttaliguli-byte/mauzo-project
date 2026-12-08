@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Bidhaa;
+use App\Models\BidhaaHistory;
 use App\Models\Manunuzi;
 use App\Services\ProductPurchaseRecorder;
 use App\Models\Mauzo;
@@ -384,55 +385,30 @@ class ProductsApiController extends Controller
 
     private function history(int $companyId, int $productId): array
     {
-        $purchases = Manunuzi::where('company_id', $companyId)
-            ->where('bidhaa_id', $productId)
-            ->where('status', 'final')
-            ->orderByDesc('created_at')
-            ->limit(50)
-            ->get()
-            ->map(fn ($p) => [
-                'type'      => 'purchase',
-                'date'      => $p->created_at?->toIso8601String(),
-                'quantity'  => (float) $p->idadi,
-                'amount'    => (float) $p->bei,
-                'note'      => 'Manunuzi',
-            ]);
+        // All product changes are recorded in one ledger by the Bidhaa model hooks,
+        // so edits, quick updates, stock taking and deletions are visible here too.
+        $types = [
+            'ingizo' => 'purchase', 'manunuzi' => 'purchase',
+            'mauzo' => 'sale', 'kopesha' => 'debt',
+            'marekebisho' => 'edit', 'stoku' => 'stocktake', 'kufutwa' => 'delete',
+        ];
 
-        $sales = Mauzo::where('company_id', $companyId)
+        return BidhaaHistory::where('company_id', $companyId)
             ->where('bidhaa_id', $productId)
             ->orderByDesc('created_at')
-            ->limit(50)
+            ->orderByDesc('id')
+            ->limit(100)
             ->get()
-            ->map(fn ($s) => [
-                'type'      => 'sale',
-                'date'      => $s->created_at?->toIso8601String(),
-                'quantity'  => (float) $s->idadi,
-                'amount'    => (float) $s->jumla,
-                'note'      => $s->status ?? '',
-            ]);
-
-        $debts = Madeni::where('company_id', $companyId)
-            ->where('bidhaa_id', $productId)
-            ->orderByDesc('created_at')
-            ->limit(50)
-            ->get()
-            ->map(fn ($d) => [
-                'type'      => 'debt',
-                'date'      => $d->created_at?->toIso8601String(),
-                'quantity'  => (float) $d->idadi,
-                'amount'    => (float) $d->jumla,
-                'note'      => $d->jina_mkopaji ?? '',
-            ]);
-
-        $all = collect()
-            ->merge($purchases)
-            ->merge($sales)
-            ->merge($debts)
-            ->sortByDesc('date')
-            ->values()
-            ->take(100);
-
-        return $all->toArray();
+            ->map(fn ($h) => [
+                'type' => $types[$h->aina_ya_shughuli] ?? 'edit',
+                'date' => $h->created_at?->toIso8601String(),
+                'quantity' => (float) ($h->idadi_iliyoingizwa > 0 ? $h->idadi_iliyoingizwa : $h->idadi_iliyouzwa),
+                'balance' => (float) $h->idadi_iliyobaki,
+                'amount' => 0,
+                'note' => trim(($h->maelezo ?? '') . ' ' . ($h->chanzo ? '(' . $h->chanzo . ')' : '')),
+                'user' => $h->mtumiaji_jina ?: 'Mfumo',
+            ])
+            ->toArray();
     }
 
     /**

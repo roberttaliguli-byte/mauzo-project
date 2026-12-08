@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\Auth;
 
 class Bidhaa extends Model
 {
@@ -244,69 +245,157 @@ class Bidhaa extends Model
         return $this->hasMany(\App\Models\BidhaaHistory::class)->orderBy('created_at', 'desc');
     }
 
+    /** Context set by a caller (quick update, stock taking, ...) for the next write. */
+    private static array $historyContext = [];
+
+    public static function setHistoryContext(array $context): void
+    {
+        self::$historyContext = $context;
+    }
+
+    public static function clearHistoryContext(): void
+    {
+        self::$historyContext = [];
+    }
+
+    /** Resolve the actor across every guard used by this app (web, employee, API). */
+    private static function historyActor(): array
+    {
+        if (!empty(self::$historyContext['actor'])) {
+            return self::$historyContext['actor'];
+        }
+
+        foreach (['web', 'admin', 'mfanyakazi', 'sanctum'] as $guard) {
+            $user = Auth::guard($guard)->user();
+            if ($user) {
+                return [
+                    'id' => $user->id ?? null,
+                    'name' => $user->name ?? $user->jina ?? $user->username ?? $user->email ?? 'Mtumiaji',
+                    'guard' => $guard,
+                ];
+            }
+        }
+
+        return ['id' => null, 'name' => 'Mfumo', 'guard' => 'system'];
+    }
+
+    /** Where the change came from, e.g. Mauzo, Madeni, Manunuzi, Stoku. */
+    private static function historySource(): string
+    {
+        if (!empty(self::$historyContext['source'])) {
+            return self::$historyContext['source'];
+        }
+
+        $route = request()->route()?->getName() ?? '';
+        foreach ([
+            'stocktake' => 'Stoku', 'madeni' => 'Madeni', 'manunuzi' => 'Manunuzi',
+            'mauzo' => 'Mauzo', 'order' => 'Order', 'bidhaa' => 'Bidhaa',
+        ] as $needle => $label) {
+            if (str_contains($route, $needle)) {
+                return $label;
+            }
+        }
+
+        return 'Mfumo';
+    }
+
     public static function boot()
     {
         parent::boot();
-        
+
         static::created(function ($bidhaa) {
             $bidhaa->recordHistory('ingizo', $bidhaa->idadi, 'Bidhaa mpya imeingizwa');
         });
-        
+
         static::updated(function ($bidhaa) {
+            $source = self::historySource();
+
             if ($bidhaa->wasChanged('idadi')) {
-                $oldIdadi = $bidhaa->getOriginal('idadi');
-                $newIdadi = $bidhaa->idadi;
-                
+                $oldIdadi = (float) $bidhaa->getOriginal('idadi');
+                $newIdadi = (float) $bidhaa->idadi;
+                $delta = round(abs($newIdadi - $oldIdadi), 2);
+
                 if ($newIdadi > $oldIdadi) {
-                    $bidhaa->recordHistory(
-                        'ingizo', 
-                        $newIdadi - $oldIdadi, 
-                        'Idadi imeongezwa'
-                    );
-                } elseif ($newIdadi < $oldIdadi) {
-                    $bidhaa->recordHistory(
-                        'mauzo', 
-                        $oldIdadi - $newIdadi, 
-                        'Idadi imepungua (mauzo/marekebisho)'
-                    );
+                    $bidhaa->recordHistory('ingizo', $delta, "Idadi imeongezwa ({$source})");
+                } else {
+                    $type = $source === 'Madeni' ? 'kopesha' : 'mauzo';
+                    $bidhaa->recordHistory($type, $delta, "Idadi imepungua ({$source})");
                 }
+                return;
+            }
+
+            // Non-stock edits (name, prices, expiry, barcode, image, archive) must
+            // also be observed in the history. updated_by/updated_at are noise.
+            $labels = [
+                'jina' => 'jina', 'aina' => 'aina', 'kipimo' => 'kipimo',
+                'bei_nunua' => 'bei ya kununua', 'bei_kuuza' => 'bei ya kuuza',
+                'bei_uzo_jumla' => 'bei ya jumla', 'bei_kiasi_cha_chaguo' => 'aina ya bei',
+                'expiry' => 'tarehe ya kuisha', 'barcode' => 'barcode',
+                'image_path' => 'picha', 'image' => 'picha', 'image_mime_type' => 'picha',
+                'image_size' => 'picha', 'archived_at' => 'hifadhi', 'archived_by' => 'hifadhi',
+                'archive_reason' => 'sababu ya kuhifadhi',
+            ];
+            $changed = [];
+            foreach ($labels as $field => $label) {
+                if ($bidhaa->wasChanged($field)) {
+                    $changed[] = $label;
+                }
+            }
+            if ($changed) {
+                $bidhaa->recordHistory(
+                    'marekebisho',
+                    0,
+                    'Maelezo yamebadilika: ' . implode(', ', array_unique($changed)) . " ({$source})"
+                );
             }
         });
 
         // Delete associated records when product is deleted
         static::deleting(function ($bidhaa) {
+            $bidhaa->recordHistory(
+                'kufutwa',
+                0,
+                'Bidhaa imefutwa (' . self::historySource() . ')'
+            );
+
             // Delete all Mauzo records associated with this product
             $bidhaa->mauzos()->delete();
-            
+
             // Delete all Madeni records associated with this product
             $bidhaa->madeni()->delete();
-            
+
             // Delete all Manunuzi records associated with this product
             $bidhaa->manunuzi()->delete();
-            
+
             // Delete image file if exists
             if ($bidhaa->image_path) {
                 Storage::disk('public')->delete($bidhaa->image_path);
             }
-            
+
             // Log the deletion
             \Log::info("Product deleted: {$bidhaa->jina} (ID: {$bidhaa->id}) - All associated records deleted");
         });
     }
 
-    public function recordHistory($type, $quantity, $description = null)
+    public function recordHistory($type, $quantity, $description = null, array $context = [])
     {
+        $actor = $context['actor'] ?? self::$historyContext['actor'] ?? self::historyActor();
+        $source = $context['source'] ?? self::$historyContext['source'] ?? self::historySource();
+
         return $this->histories()->create([
             'company_id' => $this->company_id,
-            'idadi_iliyoingizwa' => $type === 'ingizo' ? $quantity : 0,
-            'idadi_iliyouzwa' => $type === 'mauzo' ? $quantity : 0,
+            'idadi_iliyoingizwa' => in_array($type, ['ingizo', 'manunuzi'], true) ? $quantity : 0,
+            'idadi_iliyouzwa' => in_array($type, ['mauzo', 'kopesha'], true) ? $quantity : 0,
             'idadi_iliyobaki' => $this->idadi,
             'bei_nunua' => $this->bei_nunua,
             'bei_kuuza' => $this->bei_kuuza,
             'bei_uzo_jumla' => $this->bei_uzo_jumla,
             'aina_ya_shughuli' => $type,
             'maelezo' => $description,
-            'mtumiaji_id' => auth()->id(),
+            'mtumiaji_id' => $actor['id'] ?? null,
+            'mtumiaji_jina' => $actor['name'] ?? 'Mfumo',
+            'mtumiaji_guard' => $actor['guard'] ?? null,
+            'chanzo' => $source,
         ]);
     }
 

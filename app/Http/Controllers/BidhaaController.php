@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Bidhaa;
+use App\Models\BidhaaHistory;
 use App\Models\Manunuzi;
 use App\Services\ProductPurchaseRecorder;
 use App\Models\Mauzo;
@@ -162,8 +163,12 @@ private function processAndStoreImage($image)
     public function index(Request $request)
     {
         $companyId = $this->getCompanyId();
-        $perPage = $request->input('per_page', 10);
+        $perPage = (int) $request->input('per_page', 25);
+        if ($perPage < 1) {
+            $perPage = 25;
+        }
         $isBoss = $this->isBoss();
+        $sort = $request->input('sort', '');
 
         $query = Bidhaa::active()->where('company_id', $companyId);
 
@@ -268,9 +273,28 @@ private function processAndStoreImage($image)
             return $this->exportExcel($request);
         }
 
-        $bidhaa = $query->orderBy('created_at', 'desc')
-                       ->paginate($perPage)
+        // Sorting: alphabetical by name or by last modification date.
+        // Default behaviour (latest created first) is preserved when no sort is chosen.
+        switch ($sort) {
+            case 'name':
+                $query->orderBy('jina', 'asc');
+                break;
+            case 'date_modified':
+                $query->orderBy('updated_at', 'desc');
+                break;
+            default:
+                $query->orderBy('created_at', 'desc');
+                break;
+        }
+
+        $bidhaa = $query->paginate($perPage)
                        ->appends($request->except('page'));
+
+        // Taarifa tab shows every bidhaa (not paginated) so it can be filtered client side.
+        $taarifaBidhaa = Bidhaa::active()
+            ->where('company_id', $companyId)
+            ->orderBy('jina', 'asc')
+            ->get(['id', 'jina', 'aina', 'kipimo', 'idadi', 'barcode']);
 
         $totalProducts = Bidhaa::active()->where('company_id', $companyId)->count();
         $availableProducts = Bidhaa::active()->where('company_id', $companyId)->where('idadi', '>', 0)->count();
@@ -292,7 +316,9 @@ private function processAndStoreImage($image)
             'lowStockProducts', 
             'expiredProducts',
             'outOfStockProducts',
-            'isBoss'
+            'isBoss',
+            'sort',
+            'taarifaBidhaa'
         ) + [
             'canViewPurchasePrice' => $this->canViewPurchasePrice(),
             'canEditProduct' => $this->canViewPurchasePrice(),
@@ -305,6 +331,7 @@ private function processAndStoreImage($image)
         $companyId = $this->getCompanyId();
         
         $search = trim($request->input('search', ''));
+        $sort = $request->input('sort', '');
         
         if (empty($search) || strlen($search) < 2) {
             return response()->json([
@@ -323,7 +350,11 @@ private function processAndStoreImage($image)
                           ->orWhere('barcode', 'LIKE', "%{$search}%")
                           ->orWhere('kipimo', 'LIKE', "%{$search}%");
                 })
-                ->orderBy('jina')
+                ->when($sort === 'date_modified', function ($q) {
+                    $q->orderBy('updated_at', 'desc');
+                }, function ($q) {
+                    $q->orderBy('jina', 'asc');
+                })
                 ->get();
             
             $mappedResults = $bidhaa->map(function($item) {
@@ -1562,119 +1593,57 @@ private function processAndStoreImage($image)
             ], 404);
         }
 
-        $currentStock = (float)$bidhaa->idadi;
+        $currentStock = (float) $bidhaa->idadi;
         $startDate = $request->start_date ? \Carbon\Carbon::parse($request->start_date)->startOfDay() : null;
         $endDate = $request->end_date ? \Carbon\Carbon::parse($request->end_date)->endOfDay() : null;
 
-        $totalIngizo = 0;
-        $totalMauzoCash = 0;
-        $totalMauzoCredit = 0;
-        $totalMarejeshoAmount = 0;
+        // bidhaa_histories is the one ledger: every change (edit, quick update,
+        // mauzo, madeni, manunuzi, stock taking, deletion) writes one row there,
+        // together with the name of the user who made it.
+        $query = BidhaaHistory::where('bidhaa_id', $bidhaa->id)
+            ->where('company_id', $companyId);
+        if ($startDate) {
+            $query->where('created_at', '>=', $startDate);
+        }
+        if ($endDate) {
+            $query->where('created_at', '<=', $endDate);
+        }
+        $records = $query->orderBy('created_at', 'asc')->orderBy('id', 'asc')->get();
+
         $histories = [];
+        $totalIngizo = 0.0;
+        $totalMauzoCash = 0.0;
+        $totalMauzoCredit = 0.0;
 
-        if (class_exists('App\Models\Manunuzi')) {
-            $manunuziQuery = Manunuzi::where('bidhaa_id', $bidhaa->id)
-                ->where('company_id', $companyId);
-            
-            if ($startDate && $endDate) {
-                $manunuziQuery->whereBetween('created_at', [$startDate, $endDate]);
+        foreach ($records as $h) {
+            $type = $h->aina_ya_shughuli ?: 'marekebisho';
+            $in = (float) $h->idadi_iliyoingizwa;
+            $out = (float) $h->idadi_iliyouzwa;
+            $totalIngizo += $in;
+            if ($type === 'kopesha') {
+                $totalMauzoCredit += $out;
+            } elseif ($type === 'mauzo') {
+                $totalMauzoCash += $out;
             }
-            
-            $manunuzi = $manunuziQuery->orderBy('created_at', 'asc')->get();
-            
-            foreach ($manunuzi as $m) {
-                $totalIngizo += $m->idadi;
-                $histories[] = [
-                    'tarehe' => $m->created_at->format('d/m/Y H:i'),
-                    'aina' => 'manunuzi',
-                    'idadi_iliyoingizwa' => (float)$m->idadi,
-                    'idadi_iliyouzwa' => 0,
-                    'kiasi_cha_fedha' => 0,
-                    'maelezo' => $m->maelezo ?? 'Manunuzi',
-                    'timestamp' => $m->created_at->timestamp,
-                    'unique_id' => 'manunuzi_' . $m->id
-                ];
-            }
+
+            $histories[] = [
+                'id' => $h->id,
+                'tarehe' => $h->created_at->format('d/m/Y H:i'),
+                'aina' => $type,
+                'idadi_iliyoingizwa' => $in,
+                'idadi_iliyouzwa' => $out,
+                'idadi_iliyobaki' => (float) $h->idadi_iliyobaki,
+                'kiasi_cha_fedha' => 0,
+                'maelezo' => $h->maelezo,
+                'mtumiaji' => $h->mtumiaji_jina ?: 'Mfumo',
+                'chanzo' => $h->chanzo ?: 'Mfumo',
+                'timestamp' => $h->created_at->timestamp,
+            ];
         }
 
-        if (class_exists('App\Models\Mauzo')) {
-            $mauzoQuery = Mauzo::where('bidhaa_id', $bidhaa->id)
-                ->where('company_id', $companyId);
-            
-            if ($startDate && $endDate) {
-                $mauzoQuery->whereBetween('created_at', [$startDate, $endDate]);
-            }
-            
-            $mauzo = $mauzoQuery->orderBy('created_at', 'asc')->get();
-            
-            foreach ($mauzo as $m) {
-                $isCredit = !empty($m->madeni_id);
-                
-                if ($isCredit) {
-                    $totalMauzoCredit += $m->idadi;
-                    $histories[] = [
-                        'tarehe' => $m->created_at->format('d/m/Y H:i'),
-                        'aina' => 'kopesha',
-                        'idadi_iliyoingizwa' => 0,
-                        'idadi_iliyouzwa' => (float)$m->idadi,
-                        'kiasi_cha_fedha' => (float)$m->jumla,
-                        'maelezo' => 'Kopesha: ' . number_format($m->jumla, 0) . ' TZS',
-                        'timestamp' => $m->created_at->timestamp,
-                        'unique_id' => 'kopesha_' . $m->id
-                    ];
-                } else {
-                    $totalMauzoCash += $m->idadi;
-                    $histories[] = [
-                        'tarehe' => $m->created_at->format('d/m/Y H:i'),
-                        'aina' => 'mauzo',
-                        'idadi_iliyoingizwa' => 0,
-                        'idadi_iliyouzwa' => (float)$m->idadi,
-                        'kiasi_cha_fedha' => (float)$m->jumla,
-                        'maelezo' => 'Mauzo: ' . number_format($m->jumla, 0) . ' TZS',
-                        'timestamp' => $m->created_at->timestamp,
-                        'unique_id' => 'mauzo_' . $m->id
-                    ];
-                }
-            }
-        }
-
-        $uniqueHistories = [];
-        foreach ($histories as $history) {
-            $uniqueHistories[$history['unique_id']] = $history;
-        }
-        $histories = array_values($uniqueHistories);
-
-        usort($histories, function($a, $b) {
-            return $a['timestamp'] - $b['timestamp'];
+        usort($histories, function ($a, $b) {
+            return ($b['timestamp'] <=> $a['timestamp']) ?: ($b['id'] <=> $a['id']);
         });
-
-        $runningBalance = 0;
-        $balances = [];
-        
-        foreach ($histories as $index => $history) {
-            if ($history['aina'] == 'manunuzi') {
-                $runningBalance += $history['idadi_iliyoingizwa'];
-            } elseif (in_array($history['aina'], ['mauzo', 'kopesha'])) {
-                $runningBalance -= $history['idadi_iliyouzwa'];
-            }
-            $balances[$index] = $runningBalance;
-        }
-
-        $finalCalculatedBalance = $runningBalance;
-        $adjustmentFactor = $currentStock - $finalCalculatedBalance;
-        
-        $historiesWithBalance = [];
-        foreach ($histories as $index => $history) {
-            $adjustedBalance = $balances[$index] + $adjustmentFactor;
-            $history['idadi_iliyobaki'] = $adjustedBalance;
-            $historiesWithBalance[] = $history;
-        }
-
-        usort($historiesWithBalance, function($a, $b) {
-            return $b['timestamp'] - $a['timestamp'];
-        });
-
-        $histories = $historiesWithBalance;
         $totalMauzoJumla = $totalMauzoCash + $totalMauzoCredit;
 
         $data = [
@@ -1914,23 +1883,9 @@ public function quickUpdateProduct(Request $request, $id)
         'updated_by' => $updatedBy,
     ];
 
-    // Update stock if provided
+    // Update stock if provided (the model hook records exactly one history row)
     if ($request->has('idadi') && $validated['idadi'] !== null) {
         $updateData['idadi'] = $validated['idadi'];
-        
-        // Record stock change history
-        $stockUpdateType = $request->input('stock_update_type', 'direct');
-        if ($stockUpdateType === 'add') {
-            $oldIdadi = $bidhaa->idadi;
-            $newIdadi = $validated['idadi'];
-            if ($newIdadi > $oldIdadi) {
-                $bidhaa->recordHistory(
-                    'ingizo',
-                    $newIdadi - $oldIdadi,
-                    'Restock via Quick Update by ' . $updatedBy
-                );
-            }
-        }
     }
 
     // Update expiry if provided
@@ -1938,7 +1893,19 @@ public function quickUpdateProduct(Request $request, $id)
         $updateData['expiry'] = $validated['expiry'];
     }
 
-    $bidhaa->update($updateData);
+    Bidhaa::setHistoryContext([
+        'source' => 'Quick Update',
+        'actor' => [
+            'id' => Auth::id() ?? Auth::guard('mfanyakazi')->id(),
+            'name' => $updatedBy,
+            'guard' => Auth::check() ? 'web' : 'mfanyakazi',
+        ],
+    ]);
+    try {
+        $bidhaa->update($updateData);
+    } finally {
+        Bidhaa::clearHistoryContext();
+    }
     $bidhaa->refresh();
 
     return response()->json([

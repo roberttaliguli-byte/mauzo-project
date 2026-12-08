@@ -78,6 +78,9 @@ class StockTakeController extends Controller
     {
         $a = $this->actor();
         $take = $this->take($a, $id);
+        if ($take->isOpen()) {
+            $this->svc->refreshSystemQuantities($take);
+        }
 
         return view('stock-take.show', [
             'take' => $take, 'counts' => $this->svc->counts($take),
@@ -108,6 +111,11 @@ class StockTakeController extends Controller
     {
         $a = $this->actor();
         $take = $this->take($a, $id);
+        // Keep the "Mfumo" column in step with the live Orodha quantities that
+        // other devices may have changed since this taking was started.
+        if ($take->isOpen()) {
+            $this->svc->refreshSystemQuantities($take);
+        }
 
         $q = StockTakeItem::where('stock_take_id', $take->id);
 
@@ -168,6 +176,7 @@ class StockTakeController extends Controller
         $take = $this->take($a, $id);
         $this->openOrFail($take);
         $added = $this->svc->syncProducts($take);
+        $this->svc->refreshSystemQuantities($take);
 
         return response()->json(['success' => true, 'message' => $added ? "{$added} new product(s) added." : 'No new products.', 'counts' => $this->svc->counts($take)]);
     }
