@@ -52,7 +52,8 @@ class StockTakeController extends Controller
         $a = $this->actor();
         $open = $this->svc->openTake($a['company_id']);
         $history = StockTake::where('company_id', $a['company_id'])->whereIn('status', ['closed', 'cancelled'])->latest('id')->limit(30)->get();
-        $productCount = Bidhaa::active()->where('company_id', $a['company_id'])->count();
+        // Count every product of the company: the stock taking must list ALL bidhaa.
+        $productCount = Bidhaa::where('company_id', $a['company_id'])->count();
 
         return view('stock-take.index', [
             'open' => $open, 'openCounts' => $open ? $this->svc->counts($open) : null,
@@ -79,6 +80,7 @@ class StockTakeController extends Controller
         $a = $this->actor();
         $take = $this->take($a, $id);
         if ($take->isOpen()) {
+            $this->svc->syncProducts($take);
             $this->svc->refreshSystemQuantities($take);
         }
 
@@ -114,6 +116,9 @@ class StockTakeController extends Controller
         // Keep the "Mfumo" column in step with the live Orodha quantities that
         // other devices may have changed since this taking was started.
         if ($take->isOpen()) {
+            // The take must always contain every product of the company, even
+            // newly added ones, so the counting list shows ALL bidhaa.
+            $this->svc->syncProducts($take);
             $this->svc->refreshSystemQuantities($take);
         }
 
@@ -127,12 +132,14 @@ class StockTakeController extends Controller
         if (in_array($f, ['NOT_COUNTED', 'MATCHED', 'SHORTAGE', 'EXCESS', 'NOT_FOUND'], true)) $q->where('status', $f);
         if ($f === 'zero_system') $q->where('system_qty', 0);
 
-        $page = $q->orderBy('product_name')->paginate(40);
+        $items = $q->orderBy('product_name')->get();
+        $rows = $items->map(fn ($i) => $this->svc->itemRow($i))->values();
 
         return response()->json([
             'success' => true,
-            'data' => $page->getCollection()->map(fn ($i) => $this->svc->itemRow($i))->values(),
-            'meta' => ['page' => $page->currentPage(), 'last' => $page->lastPage(), 'total' => $page->total()],
+            'data' => $rows,
+            // All take items are returned at once so the full product list is shown.
+            'meta' => ['page' => 1, 'last' => 1, 'total' => $items->count()],
             'counts' => $this->svc->counts($take),
         ]);
     }

@@ -69,14 +69,18 @@ class StockTakeService
         });
     }
 
-    /** Load every active product (including zero stock). Safe to call again to pick up new products. */
+    /**
+     * Load every product of the company (including zero stock and archived
+     * products), safe to call again to pick up products added after the take
+     * started. Safe to call repeatedly: only missing rows are inserted.
+     */
     public function syncProducts(StockTake $take): int
     {
         $existing = array_flip($take->items()->pluck('bidhaa_id')->all());
         $added = 0;
         $now = now();
 
-        Bidhaa::active()
+        Bidhaa::query()
             ->where('company_id', $take->company_id)
             ->select('id', 'jina', 'aina', 'kipimo', 'barcode', 'idadi', 'bei_nunua', 'bei_kuuza')
             ->orderBy('id')
@@ -124,13 +128,12 @@ class StockTakeService
             return 0;
         }
 
-        // Only rows whose live quantity has moved need writing. Archived/deleted
-        // products keep their last known system quantity.
+        // Only rows whose live quantity has moved need writing. Archived products
+        // keep their last known system quantity but are still part of the take.
         $stale = StockTakeItem::query()
             ->join('bidhaas', function ($join) use ($take) {
                 $join->on('bidhaas.id', '=', 'stock_take_items.bidhaa_id')
-                    ->where('bidhaas.company_id', '=', $take->company_id)
-                    ->whereNull('bidhaas.archived_at');
+                    ->where('bidhaas.company_id', '=', $take->company_id);
             })
             ->where('stock_take_items.stock_take_id', $take->id)
             ->whereColumn('stock_take_items.system_qty', '!=', 'bidhaas.idadi')

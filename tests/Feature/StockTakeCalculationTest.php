@@ -44,6 +44,7 @@ class StockTakeCalculationTest extends TestCase
             $t->string('barcode')->nullable();
             $t->string('updated_by')->nullable();
             $t->timestamp('archived_at')->nullable();
+            $t->string('archived_by')->nullable();
             $t->timestamps();
         });
 
@@ -331,5 +332,28 @@ class StockTakeCalculationTest extends TestCase
         ]);
 
         $this->assertEquals(3, $this->svc->movements($company->id, $product->id, $from, now())['received']);
+    }
+
+    public function test_stock_take_loads_all_products_including_archived_and_new(): void
+    {
+        $company = $this->company();
+        $this->product($company, 5);
+        // An archived product must still be part of a stock taking.
+        Bidhaa::create([
+            'company_id' => $company->id, 'jina' => 'Zilizoharibika', 'idadi' => 2,
+            'archived_at' => now(), 'archived_by' => 'Ali',
+        ]);
+
+        $take = $this->svc->start($this->actor($company), null, null);
+        $this->assertCount(2, $take->items()->get(), 'take must list every bidhaa, archived included');
+
+        // A product added after the take started is picked up by the next sync.
+        Bidhaa::create([
+            'company_id' => $company->id, 'jina' => 'Mpya', 'idadi' => 7,
+            'bei_nunua' => 100, 'bei_kuuza' => 150,
+        ]);
+
+        $this->assertEquals(1, $this->svc->syncProducts($take->fresh()));
+        $this->assertCount(3, $take->fresh()->items()->get(), 'take must pick up newly added bidhaa');
     }
 }
