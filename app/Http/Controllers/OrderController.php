@@ -97,19 +97,11 @@ class OrderController extends Controller
     private function generateOrderNumber()
     {
         $companyId = $this->getCompanyId();
-        $date = now()->format('Ymd');
-        $prefix = "ORD-{$date}-";
-        $lastOrder = Order::where('company_id', $companyId)
-            ->where('order_number', 'like', $prefix . '%')
-            ->orderBy('order_number', 'desc')
-            ->first();
-        if ($lastOrder) {
-            $lastNumber = intval(substr($lastOrder->order_number, strlen($prefix)));
-            $newNumber = str_pad($lastNumber + 1, 4, '0', STR_PAD_LEFT);
-        } else {
-            $newNumber = '0001';
-        }
-        return $prefix . $newNumber;
+        // Order numbers follow the branch too (they become sale receipts):
+        // ORD[-CODE]-YYYYMMDD-XXXX, counted per branch. Default branch keeps
+        // the legacy ORD-YYYYMMDD-XXXX format.
+        return app(\App\Services\BranchService::class)
+            ->nextOrderNumber($companyId ? (int) $companyId : null);
     }
 
     /**

@@ -13,6 +13,7 @@ use App\Http\Controllers\Api\PurchasesApiController;
 use App\Http\Controllers\Api\DebtsApiController;
 use App\Http\Controllers\Api\ProductsApiController;
 use App\Http\Controllers\Api\ShiftApiController;
+use App\Http\Controllers\Api\BranchesApiController;
 // use App\Http\Controllers\Api\CatalogApiController; // ← removed (no longer used)
 
 /*
@@ -63,11 +64,37 @@ Route::post('/login', [AuthApiController::class, 'login']);
 |--------------------------------------------------------------------------
 */
 
-Route::middleware('auth:sanctum')->group(function () {
+Route::middleware(['auth:sanctum', 'branch.resolve'])->group(function () {
 
     // ── Auth ────────────────────────────────────────────────
     Route::post('/logout', [AuthApiController::class, 'logout']);
     Route::get('/me',      [AuthApiController::class, 'me']);
+
+    // ── Branches (matawi) ───────────────────────────────────
+    Route::prefix('branches')->group(function () {
+        // Unganisha Biashara Zilizopo (email-based merging)
+        Route::post('/merge-requests/identify', [BranchesApiController::class, 'identifyMerge'])->middleware('throttle:10,1');
+        Route::get('/merge-requests',           [BranchesApiController::class, 'mergeRequests']);
+        Route::get('/merge-requests/incoming',  [BranchesApiController::class, 'mergeIncoming']);
+        Route::post('/merge-requests',          [BranchesApiController::class, 'storeMergeRequest'])->middleware('throttle:10,1');
+        Route::post('/merge-requests/{id}/approve', [BranchesApiController::class, 'approveMergeRequest'])->whereNumber('id');
+        Route::post('/merge-requests/{id}/reject',  [BranchesApiController::class, 'rejectMergeRequest'])->whereNumber('id');
+        Route::post('/merge-requests/{id}/cancel',  [BranchesApiController::class, 'cancelMergeRequest'])->whereNumber('id');
+        Route::post('/merge-requests/{id}/confirm', [BranchesApiController::class, 'confirmMergeRequest'])->whereNumber('id');
+
+        Route::get('/',                  [BranchesApiController::class, 'index']);
+        Route::post('/',                 [BranchesApiController::class, 'store']);
+        Route::get('/combined',          [BranchesApiController::class, 'combined']);
+        Route::get('/comparison',        [BranchesApiController::class, 'comparison']);
+        Route::post('/{id}/switch',      [BranchesApiController::class, 'switchBranch'])
+            ->where('id', 'all|[0-9]+');
+        Route::get('/{id}',              [BranchesApiController::class, 'show'])->whereNumber('id');
+        Route::put('/{id}',              [BranchesApiController::class, 'update'])->whereNumber('id');
+        Route::patch('/{id}',            [BranchesApiController::class, 'update'])->whereNumber('id');
+        Route::delete('/{id}',           [BranchesApiController::class, 'destroy'])->whereNumber('id');
+        Route::post('/{id}/activate',    [BranchesApiController::class, 'activate'])->whereNumber('id');
+        Route::post('/{id}/deactivate',  [BranchesApiController::class, 'deactivate'])->whereNumber('id');
+    });
 
     // ── Shift Yangu (same behaviour as the web shift widget) ─
     Route::prefix('shift')->group(function () {
@@ -145,6 +172,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/deductions/{id}/reject',   [EmployeesApiController::class, 'rejectDeduction'])->whereNumber('id');
 
         Route::post('/{id}/counter-access', [EmployeesApiController::class, 'toggleCounterAccess'])->whereNumber('id');
+        Route::put('/{id}/branches',        [EmployeesApiController::class, 'setBranches'])->whereNumber('id');
     });
 
     // ── Reports (uchambuzi) ─────────────────────────────────

@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Model;
 class Masaplaya extends Model
 {
     use HasFactory;
+    use \App\Concerns\BelongsToBranch;
 
     protected $fillable = [
         'jina',
@@ -16,6 +17,8 @@ class Masaplaya extends Model
         'anaopoishi',
         'ofisi',
         'maelezo',
+        'company_id',
+        'branch_id',
     ];
 
     public function company()

@@ -38,8 +38,12 @@ class PublicShowcaseController extends Controller
             abort(404, 'Company not found. Please check the link and try again.');
         }
 
+        // Public shop shows the company's default branch only.
+        $defaultBranchId = app(\App\Services\BranchService::class)->defaultBranchIdForCompany((int) $company->id);
+
         // Get all products with stock > 0
         $products = Bidhaa::active()->where('company_id', $company->id)
+            ->when($defaultBranchId, fn ($q) => $q->where('branch_id', $defaultBranchId))
             ->where('idadi', '>', 0)
             ->orderBy('jina')
             ->get();
@@ -55,6 +59,7 @@ class PublicShowcaseController extends Controller
 
         // Get categories for filtering
         $categories = Bidhaa::active()->where('company_id', $company->id)
+            ->when($defaultBranchId, fn ($q) => $q->where('branch_id', $defaultBranchId))
             ->where('idadi', '>', 0)
             ->select('aina')
             ->distinct()
@@ -217,7 +222,9 @@ class PublicShowcaseController extends Controller
         $maxPrice = $request->get('max_price', null);
         $sort = $request->get('sort', 'name');
 
+        $defaultBranchId = app(\App\Services\BranchService::class)->defaultBranchIdForCompany((int) $company->id);
         $query = Bidhaa::active()->where('company_id', $company->id)
+            ->when($defaultBranchId, fn ($q) => $q->where('branch_id', $defaultBranchId))
             ->where('idadi', '>', 0);
 
         if (!empty($search)) {
@@ -336,7 +343,7 @@ class PublicShowcaseController extends Controller
         
         DB::beginTransaction();
         try {
-            $lastOrder = Order::where('company_id', $companyId)
+            $lastOrder = Order::withoutGlobalScope('branch')->where('company_id', $companyId)
                 ->where('order_number', 'like', $prefix . '%')
                 ->lockForUpdate()
                 ->orderBy('order_number', 'desc')
@@ -703,7 +710,9 @@ class PublicShowcaseController extends Controller
                 continue;
             }
 
-            $bidhaa = Bidhaa::find($bidhaaId);
+            $bidhaa = Bidhaa::where('company_id', $order->company_id)
+                ->when($order->branch_id, fn ($q) => $q->where('branch_id', $order->branch_id))
+                ->find($bidhaaId);
             if (!$bidhaa) {
                 Log::warning("Product not found: {$bidhaaId}");
                 continue;
@@ -826,8 +835,11 @@ class PublicShowcaseController extends Controller
         try {
             // Verify stock for all items
             $itemsWithDetails = [];
+            $defaultBranchId = app(\App\Services\BranchService::class)->defaultBranchIdForCompany((int) $company->id);
             foreach ($request->items as $item) {
-                $product = Bidhaa::find($item['product_id']);
+                $product = Bidhaa::where('company_id', $company->id)
+                    ->when($defaultBranchId, fn ($q) => $q->where('branch_id', $defaultBranchId))
+                    ->find($item['product_id']);
                 if (!$product) {
                     throw new \Exception("Product not found: {$item['product_id']}");
                 }

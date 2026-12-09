@@ -8,12 +8,14 @@ use Illuminate\Database\Eloquent\Model;
 class Madeni extends Model
 {
     use HasFactory;
+    use \App\Concerns\BelongsToBranch;
 
     protected $table = 'madenis';
 
 
 protected $fillable = [
     'company_id',
+    'branch_id',
     'bidhaa_id',
     'mteja_id',
     'idadi',

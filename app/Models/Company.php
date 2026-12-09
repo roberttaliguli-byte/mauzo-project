@@ -28,6 +28,8 @@ class Company extends Model
         'package_start', 
         'package_end', 
         'is_user_approved',
+        'merged_into_company_id',
+        'merged_at',
         'logo' // ADD logo to fillable
     ];
 
@@ -37,6 +39,31 @@ class Company extends Model
         'package_start' => 'datetime',
         'package_end' => 'datetime',
     ];
+
+    protected static function boot()
+    {
+        parent::boot();
+
+        // Every company gets a default branch automatically (existing rows
+        // are backfilled onto it by the multi-branch migration).
+        static::created(function ($company) {
+            try {
+                app(\App\Services\BranchService::class)->ensureDefaultBranch($company);
+            } catch (\Throwable $e) {
+                // branches table may not exist yet during early migrations
+            }
+        });
+    }
+
+    public function branches()
+    {
+        return $this->hasMany(Branch::class)->orderByDesc('is_default')->orderBy('sort_order')->orderBy('id');
+    }
+
+    public function defaultBranch()
+    {
+        return $this->hasOne(Branch::class)->where('is_default', true);
+    }
 
     public function users()
     {

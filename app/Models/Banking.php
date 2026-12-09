@@ -7,11 +7,13 @@ use Illuminate\Database\Eloquent\Model;
 
 class Banking extends Model
 {
+    use \App\Concerns\BelongsToBranch;
+
     protected $table = 'banking';
-    
+
     protected $fillable = [
-        'benki', 'kiasi', 'saldo_baada_ya_banking', 
-        'maelezo', 'tarehe', 'status', 'mfanyakazi_id', 'company_id'
+        'benki', 'kiasi', 'saldo_baada_ya_banking',
+        'maelezo', 'tarehe', 'status', 'mfanyakazi_id', 'company_id', 'branch_id'
     ];
     
     protected $casts = [

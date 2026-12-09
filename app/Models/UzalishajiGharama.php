@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Model;
 class UzalishajiGharama extends Model
 {
     use HasFactory;
+    use \App\Concerns\BelongsToBranch;
 
     protected $table = 'uzalishaji_gharama';
 
@@ -18,7 +19,8 @@ class UzalishajiGharama extends Model
         'kundi',
         'kiasi',
         'gharama',
-        'company_id'
+        'company_id',
+        'branch_id'
     ];
 
     protected $casts = [

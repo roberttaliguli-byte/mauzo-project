@@ -9,12 +9,14 @@ use Illuminate\Database\Eloquent\Model;
 class BidhaaHistory extends Model
 {
     use HasFactory;
+    use \App\Concerns\BelongsToBranch;
 
     protected $table = 'bidhaa_histories';
 
     protected $fillable = [
         'bidhaa_id',
         'company_id',
+        'branch_id',
         'idadi_iliyoingizwa',
         'idadi_iliyouzwa',
         'idadi_iliyobaki',

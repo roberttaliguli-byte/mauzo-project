@@ -8,11 +8,13 @@ use Illuminate\Database\Eloquent\Model;
 class ActivityLog extends Model
 {
     use HasFactory;
+    use \App\Concerns\StampsBranch;
 
     protected $table = 'activity_logs';
 
     protected $fillable = [
         'company_id',
+        'branch_id',
         'user_id',
         'mfanyakazi_id',
         'user_name',

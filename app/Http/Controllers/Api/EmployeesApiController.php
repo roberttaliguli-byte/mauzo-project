@@ -117,6 +117,10 @@ class EmployeesApiController extends Controller
             'allow_counter_access' => 'nullable|boolean',
             'remarks'       => 'nullable|string|max:500',
             'getini'        => 'nullable|in:simama,ingia',
+            'branch_ids'    => 'nullable|array',
+            'branch_ids.*'  => 'integer',
+            'branch_id'     => 'nullable|integer',
+            'primary_branch_id' => 'nullable|integer',
         ]);
 
         if ($v->fails()) {
@@ -128,6 +132,20 @@ class EmployeesApiController extends Controller
         }
 
         $data = $v->validated();
+        $branchIds = $data['branch_ids'] ?? null;
+        $primaryBranchId = $data['primary_branch_id'] ?? null;
+        if (($branchIds === null || $branchIds === []) && !empty($data['branch_id'])) {
+            $branchIds = [(int) $data['branch_id']];
+            $primaryBranchId = $primaryBranchId ?? (int) $data['branch_id'];
+        }
+        unset($data['branch_ids'], $data['primary_branch_id'], $data['branch_id']);
+
+        if ($branchIds !== null) {
+            $branchError = $this->validateBranchIds($request, $companyId, $branchIds);
+            if ($branchError) {
+                return $branchError;
+            }
+        }
         $data['company_id']           = $companyId;
         $data['password']             = Hash::make($data['password']);
         $data['role']                 = 'mfanyakazi';
@@ -138,6 +156,17 @@ class EmployeesApiController extends Controller
         $data['active']               = $data['getini'] === 'ingia';
 
         $employee = Wafanyakazi::create($data);
+
+        // Branch assignment: explicit branch_ids, else the branch in the
+        // current request context (trait already stamped branch_id there).
+        $service = app(\App\Services\BranchService::class);
+        if ($branchIds !== null && $branchIds !== []) {
+            $service->syncEmployeeBranches($employee, $branchIds, $primaryBranchId);
+        } elseif ($employee->branch_id) {
+            $service->syncEmployeeBranches($employee, [(int) $employee->branch_id], (int) $employee->branch_id);
+        } else {
+            $service->syncEmployeeBranches($employee, [], null);
+        }
 
         return response()->json([
             'success' => true,
@@ -177,6 +206,10 @@ class EmployeesApiController extends Controller
             'allow_counter_access' => 'nullable|boolean',
             'remarks'       => 'nullable|string|max:500',
             'getini'        => 'nullable|in:simama,ingia',
+            'branch_ids'    => 'nullable|array',
+            'branch_ids.*'  => 'integer',
+            'branch_id'     => 'nullable|integer',
+            'primary_branch_id' => 'nullable|integer',
         ]);
 
         if ($v->fails()) {
@@ -188,6 +221,20 @@ class EmployeesApiController extends Controller
         }
 
         $data = $v->validated();
+        $branchIds = $data['branch_ids'] ?? null;
+        $primaryBranchId = $data['primary_branch_id'] ?? null;
+        if (($branchIds === null || $branchIds === []) && !empty($data['branch_id'])) {
+            $branchIds = [(int) $data['branch_id']];
+            $primaryBranchId = $primaryBranchId ?? (int) $data['branch_id'];
+        }
+        unset($data['branch_ids'], $data['primary_branch_id'], $data['branch_id']);
+
+        if ($branchIds !== null) {
+            $branchError = $this->validateBranchIds($request, $companyId, $branchIds);
+            if ($branchError) {
+                return $branchError;
+            }
+        }
 
         if (!empty($data['password'])) {
             $data['password'] = Hash::make($data['password']);
@@ -204,6 +251,11 @@ class EmployeesApiController extends Controller
         }
 
         $employee->update($data);
+
+        if ($branchIds !== null) {
+            app(\App\Services\BranchService::class)
+                ->syncEmployeeBranches($employee, $branchIds, $primaryBranchId);
+        }
 
         return response()->json([
             'success' => true,
@@ -467,10 +519,122 @@ class EmployeesApiController extends Controller
     }
 
     /* ───────────────────────────────────────────────────────
+     |  PUT /api/wafanyakazi/{id}/branches
+     |  Replace an employee's branch assignments.
+     ─────────────────────────────────────────────────────── */
+    public function setBranches(Request $request, $id)
+    {
+        $companyId = $request->user()?->company_id;
+        if (!$companyId) {
+            return $this->error('Akaunti yako haijaunganishwa na kampuni.', 403);
+        }
+
+        $actor = $request->user();
+        // Any boss (incl. restricted merged-secondary boss) may pass the gate;
+        // validateBranchIds() below limits them to their own branches.
+        $isBoss = app(\App\Services\BranchService::class)->isBossUser($actor);
+        $isManager = isset($actor->uwezo) && strtolower((string) $actor->uwezo) === 'mkubwa';
+        if (!$isBoss && !$isManager) {
+            return $this->error('Huna ruhusa ya kubadilisha matawi ya mfanyakazi.', 403);
+        }
+
+        $v = validator($request->all(), [
+            'branch_ids'        => 'required|array|min:1',
+            'branch_ids.*'      => 'integer',
+            'primary_branch_id' => 'nullable|integer',
+        ]);
+        if ($v->fails()) {
+            return response()->json([
+                'success' => false,
+                'errors'  => $v->errors(),
+                'message' => $v->errors()->first(),
+            ], 422);
+        }
+
+        $branchError = $this->validateBranchIds($request, $companyId, $v->validated()['branch_ids']);
+        if ($branchError) {
+            return $branchError;
+        }
+
+        // Bypass the branch scope: assigning staff from another branch is the point.
+        $employee = Wafanyakazi::withoutGlobalScope('branch')
+            ->where('company_id', $companyId)->find($id);
+        if (!$employee) {
+            return $this->error('Mfanyakazi hajapatikani.', 404);
+        }
+
+        $data = $v->validated();
+        app(\App\Services\BranchService::class)->syncEmployeeBranches(
+            $employee,
+            $data['branch_ids'],
+            $data['primary_branch_id'] ?? null
+        );
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Matawi ya mfanyakazi yamesasishwa!',
+            'data'    => $this->payload($employee->fresh()),
+        ]);
+    }
+
+    /**
+     * Branch ids must belong to the company, and an employee actor may only
+     * assign branches they themselves can access. Returns error response|null.
+     */
+    private function validateBranchIds(Request $request, int $companyId, array $branchIds)
+    {
+        if (!Schema::hasTable('branches')) {
+            return null;
+        }
+
+        $ids = array_values(array_unique(array_map('intval', $branchIds)));
+        if ($ids === []) {
+            return null;
+        }
+
+        $found = \App\Models\Branch::where('company_id', $companyId)
+            ->whereIn('id', $ids)->count();
+        if ($found !== count($ids)) {
+            return $this->error('Moja ya matawi yaliyochaguliwa hayapatikani katika kampuni yako.', 422);
+        }
+
+        $actor = $request->user();
+        $isBoss = app(\App\Services\BranchService::class)->isPrimaryBoss($actor);
+        if (!$isBoss) {
+            $allowed = app(\App\Services\BranchService::class)->authorizedBranchIds($actor);
+            if (array_diff($ids, $allowed) !== []) {
+                return $this->error('Huna ruhusa ya kuweka mfanyakazi katika matawi yote uliyochagua.', 403);
+            }
+        }
+
+        return null;
+    }
+
+    /* ───────────────────────────────────────────────────────
      |  Helpers
      ─────────────────────────────────────────────────────── */
     private function payload(Wafanyakazi $e): array
     {
+        $branchIds = [];
+        $branchesList = [];
+        try {
+            if (Schema::hasTable('branch_mfanyakazi')) {
+                foreach ($e->branches as $b) {
+                    $branchIds[] = (int) $b->id;
+                    $branchesList[] = [
+                        'id'           => (int) $b->id,
+                        'name'         => $b->name,
+                        'access_level' => $b->pivot->access_level ?? 'employee',
+                        'is_primary'   => (bool) ($b->pivot->is_primary ?? false),
+                        'is_default'   => (bool) $b->is_default,
+                        'is_active'    => (bool) $b->is_active,
+                    ];
+                }
+            }
+        } catch (\Throwable $ex) {
+            // branch pivot unavailable (legacy schema) - payload stays compatible
+        }
+
         return [
             'id'                 => (int) $e->id,
             'name'               => $e->jina,
@@ -491,6 +655,10 @@ class EmployeesApiController extends Controller
             'allowCounterAccess' => (bool) ($e->allow_counter_access ?? false),
             'remarks'            => $e->remarks,
             'active'             => (bool) ($e->active ?? false),
+            'branchId'           => $e->branch_id !== null ? (int) $e->branch_id : null,
+            'preferredBranchId'  => $e->preferred_branch_id !== null ? (int) $e->preferred_branch_id : null,
+            'branch_ids'         => $branchIds,
+            'branches'           => $branchesList,
             'createdAt'          => $e->created_at?->toIso8601String(),
             'updatedAt'          => $e->updated_at?->toIso8601String(),
         ];

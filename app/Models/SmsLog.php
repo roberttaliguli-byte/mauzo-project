@@ -8,9 +8,11 @@ use Illuminate\Database\Eloquent\Model;
 class SmsLog extends Model
 {
     use HasFactory;
+    use \App\Concerns\StampsBranch;
 
     protected $fillable = [
         'company_id',
+        'branch_id',
         'recipient',
         'message',
         'status',

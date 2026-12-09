@@ -31,6 +31,7 @@ class ReportsApiController extends Controller
         $faidaBidhaa = DB::table('mauzos')
             ->join('bidhaas', 'mauzos.bidhaa_id', '=', 'bidhaas.id')
             ->where('mauzos.company_id', $companyId)
+            ->when(true, fn ($q) => $this->branchFilter($q, 'mauzos.branch_id'))
             ->groupBy('bidhaas.id', 'bidhaas.jina', 'bidhaas.bei_nunua')
             ->selectRaw('bidhaas.jina as jina, SUM(mauzos.idadi) as items_sold, SUM(mauzos.jumla) as revenue, bidhaas.bei_nunua as bei_nunua')
             ->get()
@@ -48,6 +49,7 @@ class ReportsApiController extends Controller
         $faidaSiku = DB::table('mauzos')
             ->join('bidhaas', 'mauzos.bidhaa_id', '=', 'bidhaas.id')
             ->where('mauzos.company_id', $companyId)
+            ->when(true, fn ($q) => $this->branchFilter($q, 'mauzos.branch_id'))
             ->where('mauzos.created_at', '>=', $from30)
             ->groupBy(DB::raw('DATE(mauzos.created_at)'))
             ->selectRaw('DATE(mauzos.created_at) as d, SUM(mauzos.jumla) as revenue, SUM(mauzos.idadi * COALESCE(bidhaas.bei_nunua,0)) as cost')
@@ -63,6 +65,7 @@ class ReportsApiController extends Controller
         // 3. Mauzo kwa Siku (last 30)
         $mauzoSiku = DB::table('mauzos')
             ->where('company_id', $companyId)
+            ->when(true, fn ($q) => $this->branchFilter($q, 'mauzos.branch_id'))
             ->where('created_at', '>=', $from30)
             ->groupBy(DB::raw('DATE(created_at)'))
             ->selectRaw('DATE(created_at) as d, SUM(jumla) as total')
@@ -84,6 +87,7 @@ class ReportsApiController extends Controller
         $mauzo = DB::table('mauzos')
             ->join('bidhaas', 'mauzos.bidhaa_id', '=', 'bidhaas.id')
             ->where('mauzos.company_id', $companyId)
+            ->when(true, fn ($q) => $this->branchFilter($q, 'mauzos.branch_id'))
             ->groupBy('bidhaas.id', 'bidhaas.jina')
             ->selectRaw('bidhaas.jina as jina, SUM(mauzos.jumla) as total, SUM(mauzos.idadi) as items_sold')
             ->get()
@@ -405,6 +409,12 @@ class ReportsApiController extends Controller
         return $request->user()?->company_id;
     }
 
+    /** Raw DB::table queries bypass the branch global scope; apply it manually. */
+    private function branchFilter($query, string $column)
+    {
+        return app(\App\Services\BranchContext::class)->applyToQuery($query, $column);
+    }
+
     private function err403()
     {
         return response()->json([
@@ -417,22 +427,26 @@ class ReportsApiController extends Controller
     {
         $mapatoMauzo = (float) DB::table('mauzos')
             ->where('company_id', $companyId)
+            ->when(true, fn ($q) => $this->branchFilter($q, 'mauzos.branch_id'))
             ->whereBetween('created_at', [$from, $to])
             ->sum('jumla');
 
         $mapatoMadeni = (float) DB::table('marejeshos')
             ->where('company_id', $companyId)
+            ->when(true, fn ($q) => $this->branchFilter($q, 'marejeshos.branch_id'))
             ->whereBetween('created_at', [$from, $to])
             ->sum('kiasi');
 
         $matumizi = (float) DB::table('matumizis')
             ->where('company_id', $companyId)
+            ->when(true, fn ($q) => $this->branchFilter($q, 'matumizis.branch_id'))
             ->whereBetween('created_at', [$from, $to])
             ->sum('gharama');
 
         $cogs = (float) DB::table('mauzos')
             ->join('bidhaas', 'mauzos.bidhaa_id', '=', 'bidhaas.id')
             ->where('mauzos.company_id', $companyId)
+            ->when(true, fn ($q) => $this->branchFilter($q, 'mauzos.branch_id'))
             ->whereBetween('mauzos.created_at', [$from, $to])
             ->sum(DB::raw('mauzos.idadi * COALESCE(bidhaas.bei_nunua,0)'));
 
@@ -461,6 +475,7 @@ class ReportsApiController extends Controller
             ->join('madenis', 'marejeshos.madeni_id', '=', 'madenis.id')
             ->join('bidhaas', 'madenis.bidhaa_id', '=', 'bidhaas.id')
             ->where('marejeshos.company_id', $companyId)
+            ->when(true, fn ($q) => $this->branchFilter($q, 'marejeshos.branch_id'))
             ->whereBetween('marejeshos.created_at', [$from, $to])
             ->orderBy('marejeshos.tarehe')
             ->selectRaw('madenis.id as debt_id, bidhaas.jina as name,
@@ -514,6 +529,7 @@ class ReportsApiController extends Controller
             ->join('madenis', 'marejeshos.madeni_id', '=', 'madenis.id')
             ->join('bidhaas', 'madenis.bidhaa_id', '=', 'bidhaas.id')
             ->where('marejeshos.company_id', $companyId)
+            ->when(true, fn ($q) => $this->branchFilter($q, 'marejeshos.branch_id'))
             ->whereBetween('marejeshos.created_at', [$from, $to])
             ->orderBy('marejeshos.tarehe')
             ->selectRaw('madenis.id as debt_id, bidhaas.bei_nunua as buy_price,

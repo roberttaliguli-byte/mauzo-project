@@ -9,9 +9,11 @@ use Illuminate\Support\Facades\DB;
 class Manunuzi extends Model
 {
     use HasFactory;
+    use \App\Concerns\BelongsToBranch;
 
     protected $fillable = [
         'company_id',
+        'branch_id',
         'batch_id',
         'risiti_number',
         'bidhaa_id',
@@ -90,7 +92,8 @@ class Manunuzi extends Model
         $date = now()->format('Ymd');
         $prefix = "MN-{$date}-";
 
-        $lastRisiti = self::where('company_id', $companyId)
+        // Receipt numbers stay unique company-wide, not per branch.
+        $lastRisiti = self::withoutGlobalScope('branch')->where('company_id', $companyId)
             ->where('risiti_number', 'LIKE', "{$prefix}%")
             ->orderBy('risiti_number', 'desc')
             ->first();

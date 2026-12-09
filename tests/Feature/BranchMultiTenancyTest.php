@@ -1,0 +1,1162 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Branch;
+use App\Models\Company;
+use App\Models\User;
+use App\Models\Wafanyakazi;
+use Carbon\Carbon;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Schema;
+use Tests\TestCase;
+
+/**
+ * Multi-branch: runs the REAL migration against a pre-branch schema seeded
+ * with "legacy" rows, then exercises the HTTP API end to end.
+ */
+class BranchMultiTenancyTest extends TestCase
+{
+    protected Company $company;
+    protected User $boss;
+    protected Wafanyakazi $employee;
+    protected Branch $defaultBranch;
+    protected string $bossToken;
+    protected string $employeeToken;
+    protected $migration;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->createBaseTables();
+
+        $this->company = Company::create([
+            'company_name' => 'Duka Kuu',
+            'owner_name'   => 'Mmiliki',
+        ]);
+        DB::table('companies')->where('id', $this->company->id)->update([
+            'package_end'      => Carbon::now()->addDays(30),
+            'package'          => '30 days',
+            'is_user_approved' => 1,
+        ]);
+
+        $this->boss = User::create([
+            'company_id' => $this->company->id,
+            'username'   => 'boss1',
+            'name'       => 'Boss One',
+            'email'      => 'boss@example.com',
+            'password'   => Hash::make('secret'),
+            'role'       => 'boss',
+            'is_approved' => 1,
+        ]);
+
+        $this->employee = Wafanyakazi::create([
+            'company_id' => $this->company->id,
+            'jina'       => 'Mfanyakazi One',
+            'username'   => 'mf1',
+            'password'   => Hash::make('secret'),
+            'role'       => 'mfanyakazi',
+            'uwezo'      => 'mdogo',
+            'getini'     => 'ingia',
+            'salary'     => 0,
+        ]);
+
+        // Legacy (pre-branch) business rows: branch_id does not exist yet.
+        $now = now()->format('Y-m-d H:i:s');
+        DB::table('bidhaas')->insert([
+            'company_id' => $this->company->id, 'jina' => 'Legacy Sabuni', 'aina' => 'Usafi',
+            'idadi' => 20, 'bei_nunua' => 1000, 'bei_kuuza' => 1500, 'barcode' => 'LEG1',
+            'created_at' => $now, 'updated_at' => $now,
+        ]);
+        DB::table('mauzos')->insert([
+            'company_id' => $this->company->id, 'bidhaa_id' => 1, 'idadi' => 2,
+            'bei' => 1500, 'jumla' => 3000, 'created_at' => $now, 'updated_at' => $now,
+        ]);
+
+        // Run the real migration.
+        $this->migration = require database_path('migrations/2026_12_09_000001_create_branches_and_add_branch_id.php');
+        $this->migration->up();
+
+        $this->defaultBranch = Branch::where('company_id', $this->company->id)->firstOrFail();
+        $this->bossToken = $this->boss->createToken('test')->plainTextToken;
+        $this->employeeToken = $this->employee->createToken('test')->plainTextToken;
+    }
+
+    /* ─────────────────── helpers ─────────────────── */
+
+    private function withBranch(?string $token, $branchId)
+    {
+        $headers = ['Authorization' => 'Bearer ' . $token, 'Accept' => 'application/json'];
+        if ($branchId !== null) {
+            $headers['X-Branch-Id'] = (string) $branchId;
+        }
+        // Reset (not merge) so a previous call's X-Branch-Id cannot leak in.
+        $this->defaultHeaders = $headers;
+        // Sanctum's guard caches the resolved user across calls within one
+        // test app instance; forget it so the new Bearer token is honoured.
+        // BranchContext is likewise per-request in production (fresh process
+        // per request under PHP-FPM): reset it so the previous call's branch
+        // cannot leak into this call's tokenable lookup.
+        if ($this->app) {
+            $this->app['auth']->forgetGuards();
+            $this->app[\App\Services\BranchContext::class]->clear();
+        }
+        return $this;
+    }
+
+    private function createBranchB(): Branch
+    {
+        $res = $this->withBranch($this->bossToken, $this->defaultBranch->id)
+            ->postJson('/api/branches', ['name' => 'Tawi Dar', 'code' => 'DAR']);
+        $res->assertCreated();
+        return Branch::where('code', 'DAR')->firstOrFail();
+    }
+
+    private function createProduct(string $token, $branchId, string $name, float $stock, ?string $barcode = null): int
+    {
+        $res = $this->withBranch($token, $branchId)->postJson('/api/bidhaa', [
+            'jina'       => $name,
+            'aina'       => 'Usafi',
+            'idadi'      => $stock,
+            'bei_nunua'  => 1000,
+            'bei_kuuza'  => 1500,
+            'barcode'    => $barcode,
+        ]);
+        $res->assertCreated();
+        return (int) $res->json('data.id');
+    }
+
+    /* ─────────────────── tests ─────────────────── */
+
+    public function test_migration_backfills_default_branch_and_existing_employee(): void
+    {
+        $this->assertTrue($this->defaultBranch->is_default);
+        $this->assertSame('Duka Kuu', $this->defaultBranch->name);
+
+        // Legacy rows landed on the default branch, nothing was lost.
+        $this->assertSame((int) $this->defaultBranch->id, (int) DB::table('bidhaas')->where('barcode', 'LEG1')->value('branch_id'));
+        $this->assertSame((int) $this->defaultBranch->id, (int) DB::table('mauzos')->value('branch_id'));
+
+        // Existing employee keeps access to the default branch as primary.
+        $this->assertSame((int) $this->defaultBranch->id, (int) DB::table('wafanyakazis')->value('branch_id'));
+        $this->assertDatabaseHas('branch_mfanyakazi', [
+            'branch_id'     => $this->defaultBranch->id,
+            'mfanyakazi_id' => $this->employee->id,
+            'is_primary'    => 1,
+        ]);
+        $this->assertSame(
+            (int) $this->defaultBranch->id,
+            (int) DB::table('users')->where('id', $this->boss->id)->value('preferred_branch_id')
+        );
+    }
+
+    public function test_migration_down_removes_branch_structure(): void
+    {
+        $this->migration->down();
+        $this->assertFalse(Schema::hasTable('branches'));
+        $this->assertFalse(Schema::hasTable('branch_mfanyakazi'));
+        $this->assertFalse(Schema::hasColumn('bidhaas', 'branch_id'));
+        $this->assertTrue(Schema::hasColumn('bidhaas', 'barcode'));
+        // Legacy data survives a rollback.
+        $this->assertSame(1, DB::table('bidhaas')->count());
+    }
+
+    public function test_no_branch_header_keeps_legacy_single_branch_behaviour(): void
+    {
+        $res = $this->withBranch($this->bossToken, null)->getJson('/api/bidhaa');
+        $res->assertOk();
+        $names = collect($res->json('data'))->pluck('name')->all();
+        $this->assertContains('Legacy Sabuni', $names);
+    }
+
+    public function test_products_and_stock_are_independent_per_branch(): void
+    {
+        $branchB = $this->createBranchB();
+
+        $aId = $this->createProduct($this->bossToken, $this->defaultBranch->id, 'Sabuni A', 10, 'X1');
+        $bId = $this->createProduct($this->bossToken, $branchB->id, 'Sabuni B', 3, 'X1');
+        $this->assertNotSame($aId, $bId);
+
+        $listA = $this->withBranch($this->bossToken, $this->defaultBranch->id)->getJson('/api/bidhaa')->assertOk();
+        $namesA = collect($listA->json('data'))->pluck('name')->all();
+        $this->assertContains('Sabuni A', $namesA);
+        $this->assertNotContains('Sabuni B', $namesA);
+
+        $listB = $this->withBranch($this->bossToken, $branchB->id)->getJson('/api/bidhaa')->assertOk();
+        $namesB = collect($listB->json('data'))->pluck('name')->all();
+        $this->assertContains('Sabuni B', $namesB);
+        $this->assertNotContains('Sabuni A', $namesB);
+        $this->assertNotContains('Legacy Sabuni', $namesB);
+
+        // Sale in branch A only moves branch A stock.
+        $this->withBranch($this->bossToken, $this->defaultBranch->id)
+            ->postJson('/api/mauzo', ['bidhaa_id' => $aId, 'idadi' => 2, 'bei' => 1500])
+            ->assertOk();
+
+        $this->assertEqualsWithDelta(8.0, (float) DB::table('bidhaas')->where('id', $aId)->value('idadi'), 0.001);
+        $this->assertEqualsWithDelta(3.0, (float) DB::table('bidhaas')->where('id', $bId)->value('idadi'), 0.001);
+
+        // Sale/History rows are stamped with branch A.
+        $this->assertSame((int) $this->defaultBranch->id, (int) DB::table('mauzos')->where('bidhaa_id', $aId)->value('branch_id'));
+        $this->assertGreaterThan(0, DB::table('bidhaa_histories')->where('bidhaa_id', $aId)->where('branch_id', $this->defaultBranch->id)->count());
+        $this->assertSame(0, DB::table('bidhaa_histories')->where('bidhaa_id', $aId)->where('branch_id', $branchB->id)->count());
+    }
+
+    public function test_purchase_in_branch_b_does_not_change_branch_a_stock(): void
+    {
+        $branchB = $this->createBranchB();
+        $aId = $this->createProduct($this->bossToken, $this->defaultBranch->id, 'Sabuni A', 10);
+        $bId = $this->createProduct($this->bossToken, $branchB->id, 'Sabuni B', 3);
+
+        $this->withBranch($this->bossToken, $branchB->id)
+            ->postJson('/api/manunuzi', [
+                'bidhaa_id' => $bId, 'idadi' => 5, 'bei_nunua' => 1000,
+                'bei_kuuza' => 1500, 'bei_type' => 'rejareja',
+            ])
+            ->assertOk();
+
+        $this->assertEqualsWithDelta(8.0, (float) DB::table('bidhaas')->where('id', $bId)->value('idadi'), 0.001);
+        $this->assertEqualsWithDelta(10.0, (float) DB::table('bidhaas')->where('id', $aId)->value('idadi'), 0.001);
+        $this->assertSame((int) $branchB->id, (int) DB::table('manunuzis')->where('bidhaa_id', $bId)->value('branch_id'));
+    }
+
+    public function test_employee_cannot_access_unassigned_branch(): void
+    {
+        $branchB = $this->createBranchB();
+
+        // Employee is only assigned to the default branch (migration backfill).
+        $this->withBranch($this->employeeToken, $branchB->id)
+            ->getJson('/api/bidhaa')
+            ->assertStatus(403);
+
+        $this->withBranch($this->employeeToken, $this->defaultBranch->id)
+            ->getJson('/api/bidhaa')
+            ->assertOk();
+
+        // Employees cannot create branches or use combined mode.
+        $this->withBranch($this->employeeToken, $this->defaultBranch->id)
+            ->postJson('/api/branches', ['name' => 'Haramu'])
+            ->assertStatus(403);
+
+        $this->withBranch($this->employeeToken, 'all')
+            ->getJson('/api/branches/combined')
+            ->assertStatus(403);
+    }
+
+    public function test_assigning_employee_to_branch_grants_access(): void
+    {
+        $branchB = $this->createBranchB();
+
+        $this->withBranch($this->bossToken, $this->defaultBranch->id)
+            ->putJson('/api/wafanyakazi/' . $this->employee->id . '/branches', [
+                'branch_ids'        => [$branchB->id],
+                'primary_branch_id' => $branchB->id,
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.branch_ids.0', $branchB->id);
+
+        $this->withBranch($this->employeeToken, $branchB->id)
+            ->getJson('/api/bidhaa')
+            ->assertOk();
+    }
+
+    public function test_new_employee_can_be_created_with_branch_assignment(): void
+    {
+        $branchB = $this->createBranchB();
+
+        $res = $this->withBranch($this->bossToken, $this->defaultBranch->id)
+            ->postJson('/api/wafanyakazi', [
+                'jina'       => 'Mfanyakazi Mpya',
+                'jinsia'     => 'Mwanamke',
+                'username'   => 'mf2',
+                'password'   => 'secret1',
+                'simu'       => '0712000002',
+                'branch_ids' => [$branchB->id],
+            ]);
+        $res->assertCreated();
+        // NOTE: create goes through the branch scope, so the new mf2 (assigned
+        // to B only) is not visible from branch A. Check the pivot directly.
+        $newId = (int) DB::table('wafanyakazis')->where('username', 'mf2')->value('id');
+        $this->assertDatabaseHas('branch_mfanyakazi', [
+            'branch_id'     => $branchB->id,
+            'mfanyakazi_id' => $newId,
+        ]);
+    }
+
+    public function test_switch_remembers_preferred_branch(): void
+    {
+        $branchB = $this->createBranchB();
+        $this->createProduct($this->bossToken, $branchB->id, 'Sabuni B', 3);
+
+        $this->withBranch($this->bossToken, $this->defaultBranch->id)
+            ->postJson('/api/branches/' . $branchB->id . '/switch')
+            ->assertOk();
+
+        $this->assertSame(
+            (int) $branchB->id,
+            (int) DB::table('users')->where('id', $this->boss->id)->value('preferred_branch_id')
+        );
+
+        // No header now resolves to the remembered branch B.
+        $res = $this->withBranch($this->bossToken, null)->getJson('/api/bidhaa')->assertOk();
+        $names = collect($res->json('data'))->pluck('name')->all();
+        $this->assertContains('Sabuni B', $names);
+        $this->assertNotContains('Legacy Sabuni', $names);
+    }
+
+    public function test_combined_report_totals_across_branches_boss_only(): void
+    {
+        $branchB = $this->createBranchB();
+        $aId = $this->createProduct($this->bossToken, $this->defaultBranch->id, 'Sabuni A', 10);
+        $bId = $this->createProduct($this->bossToken, $branchB->id, 'Sabuni B', 10);
+
+        $this->withBranch($this->bossToken, $this->defaultBranch->id)
+            ->postJson('/api/mauzo', ['bidhaa_id' => $aId, 'idadi' => 2, 'bei' => 1500])->assertOk();
+        $this->withBranch($this->bossToken, $branchB->id)
+            ->postJson('/api/mauzo', ['bidhaa_id' => $bId, 'idadi' => 1, 'bei' => 1500])->assertOk();
+
+        $today = Carbon::today()->format('Y-m-d');
+        $res = $this->withBranch($this->bossToken, 'all')
+            ->getJson('/api/branches/combined?from=' . $today . '&to=' . $today)
+            ->assertOk();
+
+        // Legacy sale (3000, default branch) + A sale 3000 + B sale 1500.
+        $this->assertEqualsWithDelta(7500.0, (float) $res->json('data.totals.sales'), 0.001);
+        $byBranch = collect($res->json('data.branches'))->keyBy('id');
+        $this->assertEqualsWithDelta(6000.0, (float) $byBranch[$this->defaultBranch->id]['sales'], 0.001);
+        $this->assertEqualsWithDelta(1500.0, (float) $byBranch[$branchB->id]['sales'], 0.001);
+
+        // Writes are blocked in combined mode.
+        $this->withBranch($this->bossToken, 'all')
+            ->postJson('/api/bidhaa', [
+                'jina' => 'Haramu', 'aina' => 'Usafi', 'idadi' => 1,
+                'bei_nunua' => 100, 'bei_kuuza' => 200,
+            ])
+            ->assertStatus(403);
+    }
+
+    public function test_default_branch_cannot_be_deactivated_or_deleted_and_nonempty_branch_cannot_be_deleted(): void
+    {
+        $branchB = $this->createBranchB();
+
+        $this->withBranch($this->bossToken, $this->defaultBranch->id)
+            ->postJson('/api/branches/' . $this->defaultBranch->id . '/deactivate')
+            ->assertStatus(422);
+
+        $this->withBranch($this->bossToken, $this->defaultBranch->id)
+            ->deleteJson('/api/branches/' . $this->defaultBranch->id)
+            ->assertStatus(422);
+
+        $this->createProduct($this->bossToken, $branchB->id, 'Sabuni B', 3);
+        $this->withBranch($this->bossToken, $this->defaultBranch->id)
+            ->deleteJson('/api/branches/' . $branchB->id)
+            ->assertStatus(422);
+    }
+
+    public function test_web_switch_sets_session_branch(): void
+    {
+        $branchB = $this->createBranchB();
+        $this->defaultHeaders = [];
+        $this->app['auth']->forgetGuards();
+        $this->app[\App\Services\BranchContext::class]->clear();
+
+        $this->actingAs($this->boss, 'web')
+            ->post(route('branches.switch'), ['branch_id' => $branchB->id])
+            ->assertRedirect();
+
+        $this->assertSame($branchB->id, (int) session('active_branch_id'));
+        $this->assertSame(
+            (int) $branchB->id,
+            (int) DB::table('users')->where('id', $this->boss->id)->value('preferred_branch_id')
+        );
+    }
+
+    public function test_web_boss_can_create_branch_via_form(): void
+    {
+        $this->defaultHeaders = [];
+        $this->app['auth']->forgetGuards();
+        $this->app[\App\Services\BranchContext::class]->clear();
+
+        $this->actingAs($this->boss, 'web')
+            ->post(route('branches.store'), ['name' => 'Tawi la Web', 'code' => 'WEB1'])
+            ->assertRedirect(route('branches.index'));
+
+        $this->assertDatabaseHas('branches', [
+            'company_id' => $this->company->id,
+            'name'       => 'Tawi la Web',
+            'code'       => 'WEB1',
+            'is_default' => 0,
+        ]);
+    }
+
+    public function test_web_employee_registration_assigns_selected_branch_and_lands_there(): void
+    {
+        $branchB = $this->createBranchB();
+        $this->createProduct($this->bossToken, $branchB->id, 'Sabuni B', 3);
+        $this->createProduct($this->bossToken, $this->defaultBranch->id, 'Sabuni A', 5);
+
+        $this->defaultHeaders = [];
+        $this->app['auth']->forgetGuards();
+        $this->app[\App\Services\BranchContext::class]->clear();
+
+        // Boss is working in branch A but registers the employee to branch B.
+        $this->actingAs($this->boss, 'web')
+            ->withSession(['active_branch_id' => $this->defaultBranch->id])
+            ->from(route('wafanyakazi.index'))
+            ->post(route('wafanyakazi.store'), [
+                'jina'      => 'Mfanyakazi wa B',
+                'jinsia'    => 'Mwanaume',
+                'username'  => 'mfb',
+                'password'  => 'secret1',
+                'simu'      => '0712000003',
+                'branch_id' => $branchB->id,
+                'getini'    => 'ingia',
+            ])
+            ->assertRedirect(route('wafanyakazi.index'));
+
+        $new = Wafanyakazi::withoutGlobalScope('branch')->where('username', 'mfb')->firstOrFail();
+        $this->assertSame((int) $branchB->id, (int) $new->branch_id);
+        $this->assertSame((int) $branchB->id, (int) $new->preferred_branch_id);
+        $this->assertDatabaseHas('branch_mfanyakazi', [
+            'branch_id'     => $branchB->id,
+            'mfanyakazi_id' => $new->id,
+            'is_primary'    => 1,
+        ]);
+
+        $token = $new->createToken('test')->plainTextToken;
+
+        // Lands in branch B by default (no header)...
+        $res = $this->withBranch($token, null)->getJson('/api/bidhaa')->assertOk();
+        $names = collect($res->json('data'))->pluck('name')->all();
+        $this->assertContains('Sabuni B', $names);
+        $this->assertNotContains('Sabuni A', $names);
+        $this->assertNotContains('Legacy Sabuni', $names);
+
+        // ...and branch A is forbidden.
+        $this->withBranch($token, $this->defaultBranch->id)
+            ->getJson('/api/bidhaa')
+            ->assertStatus(403);
+    }
+
+    public function test_api_employee_registration_with_singular_branch_id(): void
+    {
+        $branchB = $this->createBranchB();
+
+        $this->withBranch($this->bossToken, $this->defaultBranch->id)
+            ->postJson('/api/wafanyakazi', [
+                'jina'      => 'Mfanyakazi wa API',
+                'jinsia'    => 'Mwanamke',
+                'username'  => 'mfapi',
+                'password'  => 'secret1',
+                'simu'      => '0712000004',
+                'branch_id' => $branchB->id,
+            ])
+            ->assertCreated()
+            ->assertJsonPath('data.branch_ids.0', $branchB->id);
+
+        $new = Wafanyakazi::withoutGlobalScope('branch')->where('username', 'mfapi')->firstOrFail();
+        $this->assertSame((int) $branchB->id, (int) $new->preferred_branch_id);
+    }
+
+    public function test_employee_without_pivot_uses_primary_branch(): void
+    {
+        $branchB = $this->createBranchB();
+        $this->createProduct($this->bossToken, $branchB->id, 'Sabuni B', 3);
+
+        // Simulate a legacy web registration: no pivot rows, primary = B.
+        DB::table('branch_mfanyakazi')->where('mfanyakazi_id', $this->employee->id)->delete();
+        DB::table('wafanyakazis')->where('id', $this->employee->id)->update([
+            'branch_id'           => $branchB->id,
+            'preferred_branch_id' => $branchB->id,
+        ]);
+
+        $this->withBranch($this->employeeToken, $branchB->id)
+            ->getJson('/api/bidhaa')
+            ->assertOk();
+
+        $this->withBranch($this->employeeToken, $this->defaultBranch->id)
+            ->getJson('/api/bidhaa')
+            ->assertStatus(403);
+
+        $res = $this->withBranch($this->employeeToken, null)->getJson('/api/bidhaa')->assertOk();
+        $names = collect($res->json('data'))->pluck('name')->all();
+        $this->assertContains('Sabuni B', $names);
+        $this->assertNotContains('Legacy Sabuni', $names);
+    }
+
+    public function test_sales_receipt_numbers_follow_branch(): void
+    {
+        $branchB = $this->createBranchB(); // code DAR
+        $today = now()->format('Ymd');
+
+        $aId = $this->createProduct($this->bossToken, $this->defaultBranch->id, 'Sabuni A', 20);
+        $bId = $this->createProduct($this->bossToken, $branchB->id, 'Sabuni B', 20);
+
+        $sale = fn ($token, $branch, $bidhaa) => $this->withBranch($token, $branch)
+            ->postJson('/api/mauzo', ['bidhaa_id' => $bidhaa, 'idadi' => 1, 'bei' => 1500])
+            ->assertOk()->json('receipt_no');
+
+        // Default branch keeps the legacy format and sequence.
+        $this->assertSame("MS-{$today}-0001", $sale($this->bossToken, $this->defaultBranch->id, $aId));
+        $this->assertSame("MS-{$today}-0002", $sale($this->bossToken, $this->defaultBranch->id, $aId));
+
+        // Branch B has its own sequence, identified by its code.
+        $this->assertSame("MS-DAR-{$today}-0001", $sale($this->bossToken, $branchB->id, $bId));
+        $this->assertSame("MS-DAR-{$today}-0002", $sale($this->bossToken, $branchB->id, $bId));
+
+        // A branch without a code falls back to B{id}.
+        $res = $this->withBranch($this->bossToken, $this->defaultBranch->id)
+            ->postJson('/api/branches', ['name' => 'Tawi C']);
+        $res->assertCreated();
+        $branchC = Branch::where('name', 'Tawi C')->firstOrFail();
+        $cId = $this->createProduct($this->bossToken, $branchC->id, 'Sabuni C', 5);
+        $this->assertSame("MS-B{$branchC->id}-{$today}-0001", $sale($this->bossToken, $branchC->id, $cId));
+
+        // Order numbers (which become sale receipts for order sales) follow the branch too.
+        $service = app(\App\Services\BranchService::class);
+        $this->assertSame("ORD-{$today}-0001", $service->nextOrderNumber($this->company->id, $this->defaultBranch->id));
+        $orderNo = $service->nextOrderNumber($this->company->id, $branchB->id);
+        $this->assertSame("ORD-DAR-{$today}-0001", $orderNo);
+        DB::table('orders')->insert([
+            'company_id' => $this->company->id, 'branch_id' => $branchB->id,
+            'order_number' => $orderNo, 'created_at' => now(), 'updated_at' => now(),
+        ]);
+        $this->assertSame("ORD-DAR-{$today}-0002", $service->nextOrderNumber($this->company->id, $branchB->id));
+    }
+
+    public function test_matawi_yote_consolidated_sections_profit_debts_and_stock(): void
+    {
+        $branchB = $this->createBranchB();
+        $now = now()->format('Y-m-d H:i:s');
+        $yesterday = now()->subDay()->format('Y-m-d H:i:s');
+        $mk = function (string $name, int $branchId, float $qty) use ($now) {
+            return (int) DB::table('bidhaas')->insertGetId([
+                'company_id' => $this->company->id, 'branch_id' => $branchId,
+                'jina' => $name, 'aina' => 'Usafi', 'idadi' => $qty,
+                'bei_nunua' => 1000, 'bei_kuuza' => 1500,
+                'created_at' => $now, 'updated_at' => $now,
+            ]);
+        };
+
+        $aId = $mk('Sabuni A', $this->defaultBranch->id, 20);
+        $bId = $mk('Sabuni B', $branchB->id, 20);
+        $mk('Sabuni', $this->defaultBranch->id, 5);
+        $mk('Sabuni', $branchB->id, 5);
+        $mk('Low', $branchB->id, 5);
+        $mk('Out', $branchB->id, 0);
+
+        // Sales via API today: A qty2, B qty1 (+ legacy 3000 seeded in setUp).
+        $this->withBranch($this->bossToken, $this->defaultBranch->id)
+            ->postJson('/api/mauzo', ['bidhaa_id' => $aId, 'idadi' => 2, 'bei' => 1500])->assertOk();
+        $this->withBranch($this->bossToken, $branchB->id)
+            ->postJson('/api/mauzo', ['bidhaa_id' => $bId, 'idadi' => 1, 'bei' => 1500])->assertOk();
+
+        // Backdated B sale: excluded from today's period, included in yesterday..today.
+        DB::table('mauzos')->insert([
+            'company_id' => $this->company->id, 'branch_id' => $branchB->id, 'bidhaa_id' => $bId,
+            'idadi' => 2, 'bei' => 2000, 'jumla' => 4000,
+            'created_at' => $yesterday, 'updated_at' => $yesterday,
+        ]);
+
+        // Expense in A today.
+        DB::table('matumizis')->insert([
+            'company_id' => $this->company->id, 'branch_id' => $this->defaultBranch->id,
+            'aina' => 'Usafiri', 'gharama' => 200,
+            'created_at' => $now, 'updated_at' => $now,
+        ]);
+
+        // Customer debts outstanding + one repayment in B.
+        $debtA = (int) DB::table('madenis')->insertGetId([
+            'company_id' => $this->company->id, 'branch_id' => $this->defaultBranch->id,
+            'bidhaa_id' => 1, 'idadi' => 4, 'bei' => 1500, 'jumla' => 6000, 'baki' => 4000,
+            'jina_mkopaji' => 'A', 'created_at' => $now, 'updated_at' => $now,
+        ]);
+        $debtB = (int) DB::table('madenis')->insertGetId([
+            'company_id' => $this->company->id, 'branch_id' => $branchB->id,
+            'bidhaa_id' => $bId, 'idadi' => 10, 'bei' => 1500, 'jumla' => 15000, 'baki' => 14500,
+            'jina_mkopaji' => 'B', 'created_at' => $now, 'updated_at' => $now,
+        ]);
+        DB::table('marejeshos')->insert([
+            'company_id' => $this->company->id, 'branch_id' => $branchB->id, 'madeni_id' => $debtB,
+            'kiasi' => 500, 'tarehe' => now()->toDateString(),
+            'created_at' => $now, 'updated_at' => $now,
+        ]);
+
+        // Purchases in B: paid 5000 + supplier debt 7000 outstanding.
+        DB::table('manunuzis')->insert([
+            'company_id' => $this->company->id, 'branch_id' => $branchB->id, 'bidhaa_id' => $bId,
+            'idadi' => 5, 'bei' => 5000, 'status' => 'final', 'deni_lililobaki' => 0,
+            'created_at' => $now, 'updated_at' => $now,
+        ]);
+        DB::table('manunuzis')->insert([
+            'company_id' => $this->company->id, 'branch_id' => $branchB->id, 'bidhaa_id' => $bId,
+            'idadi' => 7, 'bei' => 7000, 'status' => 'final', 'deni_lililobaki' => 7000,
+            'created_at' => $now, 'updated_at' => $now,
+        ]);
+
+        $today = now()->format('Y-m-d');
+        $yday = now()->subDay()->format('Y-m-d');
+        $res = $this->withBranch($this->bossToken, 'all')
+            ->getJson("/api/branches/combined?from={$today}&to={$today}")
+            ->assertOk();
+
+        $s = $res->json('data.totals.sections');
+
+        // Sales: legacy 3000 + A 3000 + B 1500 = 7500 (backdated excluded).
+        $this->assertEqualsWithDelta(7500, $s['mauzo']['period'], 0.001);
+        $this->assertEqualsWithDelta(7500, $s['mauzo']['today'], 0.001);
+
+        // Profit (existing formula): A (6000-4000-200)=1800, B (1500-1000)=500.
+        $this->assertEqualsWithDelta(2300, $s['faida']['period'], 0.001);
+        $this->assertEqualsWithDelta(200, $s['matumizi']['period'], 0.001);
+
+        // Debts: outstanding is current baki, repayments are period cash in.
+        $this->assertEqualsWithDelta(18500, $s['madeni']['customer_outstanding'], 0.001); // 4000 + 14500
+        $this->assertEqualsWithDelta(7000, $s['madeni']['supplier_outstanding'], 0.001);
+        $this->assertEqualsWithDelta(500, $s['madeni']['repayments']['period'], 0.001);
+
+        // Purchases include both B rows; supplier outstanding tracked separately.
+        $this->assertEqualsWithDelta(12000, $s['manunuzi']['period'], 0.001);
+        $this->assertEqualsWithDelta(7000, $s['manunuzi']['supplier_outstanding'], 0.001);
+
+        // Stock: 7 rows, 6 distinct products, qty 72 after sales, cost value 72×1000.
+        $this->assertSame(7, $s['bidhaa']['count']);
+        $this->assertSame(6, $s['bidhaa']['unique_count']);
+        $this->assertEqualsWithDelta(72, $s['bidhaa']['total_quantity'], 0.001);
+        $this->assertEqualsWithDelta(72000, $s['bidhaa']['stock_value_cost'], 0.001);
+        $this->assertEqualsWithDelta(72000, $s['capital']['total'], 0.001);
+        $this->assertSame(3, $s['bidhaa']['low_stock']);
+        $this->assertSame(1, $s['bidhaa']['out_stock']);
+
+        // Date filter widened to yesterday includes the backdated B sale.
+        $res2 = $this->withBranch($this->bossToken, 'all')
+            ->getJson("/api/branches/combined?from={$yday}&to={$today}")
+            ->assertOk();
+        $this->assertEqualsWithDelta(11500, $res2->json('data.totals.sections.mauzo.period'), 0.001);
+
+        // Per-branch rows sum to the totals (no double-counting).
+        $byId = collect($res->json('data.branches'))->keyBy('id');
+        $this->assertEqualsWithDelta(6000, $byId[$this->defaultBranch->id]['sales'], 0.001);
+        $this->assertEqualsWithDelta(1500, $byId[$branchB->id]['sales'], 0.001);
+        $this->assertEqualsWithDelta(1800, $byId[$this->defaultBranch->id]['profit_period'], 0.001);
+        $this->assertEqualsWithDelta(500, $byId[$branchB->id]['profit_period'], 0.001);
+    }
+
+    public function test_matawi_yote_web_page_boss_only(): void
+    {
+        $branchB = $this->createBranchB();
+        $aId = $this->createProduct($this->bossToken, $this->defaultBranch->id, 'Sabuni A', 10);
+        $bId = $this->createProduct($this->bossToken, $branchB->id, 'Sabuni B', 10);
+        $this->withBranch($this->bossToken, $this->defaultBranch->id)
+            ->postJson('/api/mauzo', ['bidhaa_id' => $aId, 'idadi' => 2, 'bei' => 1500])->assertOk();
+        $this->withBranch($this->bossToken, $branchB->id)
+            ->postJson('/api/mauzo', ['bidhaa_id' => $bId, 'idadi' => 1, 'bei' => 1500])->assertOk();
+
+        $this->defaultHeaders = [];
+        $this->app['auth']->forgetGuards();
+        $this->app[\App\Services\BranchContext::class]->clear();
+
+        $today = now()->format('Y-m-d');
+        $this->actingAs($this->boss, 'web')
+            ->get(route('matawi-yote') . "?from={$today}&to={$today}")
+            ->assertOk()
+            ->assertSee('Matawi Yote')
+            ->assertSee('Muhtasari wa Biashara')
+            ->assertSee('7,500'); // legacy 3000 + A 3000 + B 1500
+
+        // Employees are redirected back to their branches page.
+        $this->app['auth']->forgetGuards();
+        $this->app[\App\Services\BranchContext::class]->clear();
+        $this->actingAs($this->employee, 'mfanyakazi')
+            ->get(route('matawi-yote'))
+            ->assertRedirect(route('branches.index'));
+    }
+
+    public function test_login_response_includes_authorized_branches(): void
+    {
+        $res = $this->postJson('/api/login', [
+            'username' => 'boss1',
+            'password' => 'secret',
+            'guard'    => 'auto',
+        ]);
+        $res->assertOk()
+            ->assertJsonPath('user.branch_id', $this->defaultBranch->id)
+            ->assertJsonPath('user.branches.0.name', 'Duka Kuu')
+            ->assertJsonPath('user.can_view_all_branches', true);
+    }
+
+    public function test_other_company_branch_is_never_accessible(): void
+    {
+        $other = Company::create(['company_name' => 'Kampuni Nyingine', 'owner_name' => 'X']);
+        // Company boot created its default branch automatically.
+        $otherBranch = Branch::where('company_id', $other->id)->first();
+        $this->assertNotNull($otherBranch, 'New company must get a default branch automatically');
+
+        // Another company's branch is indistinguishable from nonexistent (404).
+        $this->withBranch($this->bossToken, $otherBranch->id)
+            ->getJson('/api/bidhaa')
+            ->assertStatus(404);
+    }
+
+    /* ─────────────────── schema ─────────────────── */
+
+    private function createBaseTables(): void
+    {
+        Schema::create('companies', function (Blueprint $t) {
+            $t->id();
+            $t->string('company_name')->nullable();
+            $t->string('owner_name')->nullable();
+            $t->string('package')->nullable();
+            $t->dateTime('package_start')->nullable();
+            $t->dateTime('package_end')->nullable();
+            $t->boolean('is_verified')->default(false);
+            $t->boolean('is_user_approved')->default(false);
+            $t->string('logo')->nullable();
+            $t->timestamps();
+        });
+
+        Schema::create('users', function (Blueprint $t) {
+            $t->id();
+            $t->unsignedBigInteger('company_id')->nullable();
+            $t->string('username')->nullable();
+            $t->string('name')->nullable();
+            $t->string('email')->nullable();
+            $t->string('password')->nullable();
+            $t->string('role')->default('boss');
+            $t->boolean('is_approved')->default(true);
+            $t->string('email_verification_token')->nullable();
+            $t->dateTime('email_verified_at')->nullable();
+            $t->dateTime('last_login_at')->nullable();
+            $t->dateTime('last_activity_at')->nullable();
+            $t->unsignedInteger('login_count')->default(0);
+            $t->rememberToken()->nullable();
+            $t->timestamps();
+        });
+
+        Schema::create('wafanyakazis', function (Blueprint $t) {
+            $t->id();
+            $t->unsignedBigInteger('company_id')->nullable();
+            $t->string('jina')->nullable();
+            $t->string('simu')->nullable();
+            $t->string('jinsia')->nullable();
+            $t->string('anuani')->nullable();
+            $t->string('barua_pepe')->nullable();
+            $t->string('ndugu')->nullable();
+            $t->string('simu_ndugu')->nullable();
+            $t->string('username')->nullable();
+            $t->string('password')->nullable();
+            $t->string('role')->default('mfanyakazi');
+            $t->string('uwezo')->default('mdogo');
+            $t->string('getini')->nullable();
+            $t->date('tarehe_kuzaliwa')->nullable();
+            $t->decimal('salary', 12, 2)->default(0);
+            $t->string('salary_currency')->default('TZS');
+            $t->string('salary_frequency')->default('monthly');
+            $t->boolean('allow_counter_access')->default(false);
+            $t->string('remarks')->nullable();
+            $t->boolean('active')->default(true);
+            $t->dateTime('last_login_at')->nullable();
+            $t->dateTime('last_activity_at')->nullable();
+            $t->unsignedInteger('login_count')->default(0);
+            $t->rememberToken()->nullable();
+            $t->timestamps();
+        });
+
+        Schema::create('bidhaas', function (Blueprint $t) {
+            $t->id();
+            $t->unsignedBigInteger('company_id')->nullable();
+            $t->string('jina');
+            $t->string('aina')->nullable();
+            $t->string('kipimo')->nullable();
+            $t->decimal('idadi', 10, 2)->default(0);
+            $t->decimal('bei_nunua', 10, 2)->default(0);
+            $t->decimal('bei_kuuza', 10, 2)->default(0);
+            $t->decimal('bei_uzo_jumla', 15, 2)->nullable();
+            $t->string('bei_kiasi_cha_chaguo')->nullable();
+            $t->date('expiry')->nullable();
+            $t->string('barcode')->nullable();
+            $t->binary('image')->nullable();
+            $t->string('image_path')->nullable();
+            $t->string('image_mime_type')->nullable();
+            $t->integer('image_size')->nullable();
+            $t->string('updated_by')->nullable();
+            $t->timestamp('archived_at')->nullable();
+            $t->unsignedBigInteger('archived_by')->nullable();
+            $t->string('archive_reason')->nullable();
+            $t->timestamps();
+            $t->unique(['company_id', 'barcode']);
+        });
+
+        Schema::create('bidhaa_histories', function (Blueprint $t) {
+            $t->id();
+            $t->unsignedBigInteger('bidhaa_id')->nullable();
+            $t->unsignedBigInteger('company_id')->nullable();
+            $t->decimal('idadi_iliyoingizwa', 10, 2)->default(0);
+            $t->decimal('idadi_iliyouzwa', 10, 2)->default(0);
+            $t->decimal('idadi_iliyobaki', 10, 2)->default(0);
+            $t->decimal('bei_nunua', 10, 2)->nullable();
+            $t->decimal('bei_kuuza', 10, 2)->nullable();
+            $t->decimal('bei_uzo_jumla', 15, 2)->nullable();
+            $t->string('aina_ya_shughuli')->nullable();
+            $t->text('maelezo')->nullable();
+            $t->unsignedBigInteger('mtumiaji_id')->nullable();
+            $t->string('mtumiaji_jina')->nullable();
+            $t->string('mtumiaji_guard')->nullable();
+            $t->string('chanzo')->nullable();
+            $t->timestamps();
+        });
+
+        Schema::create('manunuzis', function (Blueprint $t) {
+            $t->id();
+            $t->unsignedBigInteger('company_id')->nullable();
+            $t->string('batch_id')->nullable();
+            $t->string('risiti_number')->nullable();
+            $t->unsignedBigInteger('bidhaa_id')->nullable();
+            $t->text('new_bidhaa')->nullable();
+            $t->decimal('idadi', 10, 2)->default(0);
+            $t->decimal('bei', 12, 2)->default(0);
+            $t->decimal('bei_ya_awali', 12, 2)->nullable();
+            $t->decimal('unit_cost', 12, 2)->nullable();
+            $t->decimal('bei_kuuza_draft', 12, 2)->nullable();
+            $t->date('expiry')->nullable();
+            $t->string('saplaya')->nullable();
+            $t->string('simu')->nullable();
+            $t->string('chanzo')->nullable();
+            $t->text('mengineyo')->nullable();
+            $t->string('hali_ya_malipo')->nullable();
+            $t->decimal('kiasi_kilicholipwa', 12, 2)->default(0);
+            $t->decimal('deni_lililobaki', 12, 2)->default(0);
+            $t->unsignedBigInteger('created_by')->nullable();
+            $t->boolean('is_auto_generated')->default(false);
+            $t->string('status')->nullable();
+            $t->string('draft_token')->nullable();
+            $t->unsignedBigInteger('draft_owner_id')->nullable();
+            $t->dateTime('draft_updated_at')->nullable();
+            $t->timestamps();
+        });
+
+        Schema::create('mauzos', function (Blueprint $t) {
+            $t->id();
+            $t->unsignedBigInteger('company_id')->nullable();
+            $t->unsignedBigInteger('bidhaa_id')->nullable();
+            $t->unsignedBigInteger('madeni_id')->nullable();
+            $t->string('receipt_no')->nullable();
+            $t->decimal('idadi', 10, 2)->default(0);
+            $t->decimal('bei', 12, 2)->default(0);
+            $t->string('bei_type_used')->nullable();
+            $t->decimal('punguzo', 12, 2)->default(0);
+            $t->string('punguzo_aina')->nullable();
+            $t->decimal('jumla', 12, 2)->default(0);
+            $t->boolean('is_debt_repayment')->default(false);
+            $t->unsignedInteger('reprint_count')->default(0);
+            $t->string('lipa_kwa')->nullable();
+            $t->string('lipa_kwa_type')->nullable();
+            $t->unsignedBigInteger('mteja_id')->nullable();
+            $t->unsignedBigInteger('user_id')->nullable();
+            $t->unsignedBigInteger('mfanyakazi_id')->nullable();
+            $t->unsignedBigInteger('shift_session_id')->nullable();
+            $t->dateTime('sale_date')->nullable();
+            $t->unsignedBigInteger('order_id')->nullable();
+            $t->string('order_number')->nullable();
+            $t->timestamps();
+        });
+
+        Schema::create('matumizis', function (Blueprint $t) {
+            $t->id();
+            $t->string('aina')->nullable();
+            $t->text('maelezo')->nullable();
+            $t->decimal('gharama', 12, 2)->default(0);
+            $t->unsignedBigInteger('company_id')->nullable();
+            $t->unsignedBigInteger('shift_session_id')->nullable();
+            $t->unsignedBigInteger('user_id')->nullable();
+            $t->unsignedBigInteger('mfanyakazi_id')->nullable();
+            $t->timestamps();
+        });
+
+        Schema::create('aina_za_matumizi', function (Blueprint $t) {
+            $t->id();
+            $t->string('jina')->nullable();
+            $t->string('maelezo')->nullable();
+            $t->string('rangi')->nullable();
+            $t->string('kategoria')->nullable();
+            $t->unsignedBigInteger('company_id')->nullable();
+            $t->timestamps();
+            $t->unique(['jina', 'company_id']);
+        });
+
+        Schema::create('mtejas', function (Blueprint $t) {
+            $t->id();
+            $t->string('jina')->nullable();
+            $t->string('simu')->nullable();
+            $t->string('barua_pepe')->nullable();
+            $t->string('anapoishi')->nullable();
+            $t->text('maelezo')->nullable();
+            $t->unsignedBigInteger('company_id')->nullable();
+            $t->string('customer_code')->nullable();
+            $t->string('registered_from')->nullable();
+            $t->timestamps();
+            $t->unique(['company_id', 'customer_code']);
+        });
+
+        Schema::create('masaplayas', function (Blueprint $t) {
+            $t->id();
+            $t->string('jina')->nullable();
+            $t->string('simu')->nullable();
+            $t->string('barua_pepe')->nullable();
+            $t->string('anaopoishi')->nullable();
+            $t->string('ofisi')->nullable();
+            $t->text('maelezo')->nullable();
+            $t->unsignedBigInteger('company_id')->nullable();
+            $t->timestamps();
+        });
+
+        Schema::create('madenis', function (Blueprint $t) {
+            $t->id();
+            $t->unsignedBigInteger('company_id')->nullable();
+            $t->unsignedBigInteger('bidhaa_id')->nullable();
+            $t->unsignedBigInteger('mteja_id')->nullable();
+            $t->decimal('idadi', 10, 2)->default(0);
+            $t->decimal('bei', 12, 2)->default(0);
+            $t->decimal('jumla', 12, 2)->default(0);
+            $t->decimal('punguzo', 12, 2)->default(0);
+            $t->string('punguzo_aina')->nullable();
+            $t->decimal('baki', 12, 2)->default(0);
+            $t->string('jina_mkopaji')->nullable();
+            $t->string('simu')->nullable();
+            $t->date('tarehe_malipo')->nullable();
+            $t->unsignedBigInteger('user_id')->nullable();
+            $t->unsignedBigInteger('mfanyakazi_id')->nullable();
+            $t->timestamps();
+        });
+
+        Schema::create('marejeshos', function (Blueprint $t) {
+            $t->id();
+            $t->unsignedBigInteger('madeni_id')->nullable();
+            $t->unsignedBigInteger('company_id')->nullable();
+            $t->decimal('kiasi', 12, 2)->default(0);
+            $t->date('tarehe')->nullable();
+            $t->string('lipa_kwa')->nullable();
+            $t->string('lipa_kwa_type')->nullable();
+            $t->unsignedBigInteger('user_id')->nullable();
+            $t->unsignedBigInteger('mfanyakazi_id')->nullable();
+            $t->timestamps();
+        });
+
+        Schema::create('orders', function (Blueprint $t) {
+            $t->id();
+            $t->unsignedBigInteger('company_id')->nullable();
+            $t->string('order_number')->nullable();
+            $t->unsignedBigInteger('customer_id')->nullable();
+            $t->string('customer_name')->nullable();
+            $t->string('customer_phone')->nullable();
+            $t->string('customer_email')->nullable();
+            $t->string('customer_address')->nullable();
+            $t->string('delivery_address')->nullable();
+            $t->text('items')->nullable();
+            $t->decimal('subtotal', 12, 2)->default(0);
+            $t->decimal('discount', 12, 2)->default(0);
+            $t->string('discount_type')->nullable();
+            $t->decimal('delivery_fee', 12, 2)->default(0);
+            $t->decimal('tax', 12, 2)->default(0);
+            $t->decimal('total', 12, 2)->default(0);
+            $t->string('status')->nullable();
+            $t->string('order_type')->nullable();
+            $t->string('table_number')->nullable();
+            $t->text('special_instructions')->nullable();
+            $t->text('notes')->nullable();
+            $t->unsignedBigInteger('created_by')->nullable();
+            $t->dateTime('paid_at')->nullable();
+            $t->dateTime('confirmed_at')->nullable();
+            $t->dateTime('processing_at')->nullable();
+            $t->dateTime('ready_at')->nullable();
+            $t->dateTime('shipped_at')->nullable();
+            $t->dateTime('delivered_at')->nullable();
+            $t->dateTime('cancelled_at')->nullable();
+            $t->boolean('transferred_to_cart')->default(false);
+            $t->dateTime('transferred_at')->nullable();
+            $t->timestamps();
+            $t->unique(['company_id', 'order_number']);
+        });
+
+        Schema::create('shift_sessions', function (Blueprint $t) {
+            $t->id();
+            $t->unsignedBigInteger('company_id')->nullable();
+            $t->unsignedBigInteger('user_id')->nullable();
+            $t->unsignedBigInteger('mfanyakazi_id')->nullable();
+            $t->string('status')->nullable();
+            $t->dateTime('started_at')->nullable();
+            $t->dateTime('closed_at')->nullable();
+            $t->decimal('opening_balance', 12, 2)->nullable();
+            $t->decimal('closing_cash', 12, 2)->nullable();
+            $t->decimal('expected_cash', 12, 2)->nullable();
+            $t->decimal('cash_difference', 12, 2)->nullable();
+            $t->decimal('total_sales', 12, 2)->nullable();
+            $t->decimal('total_items', 12, 2)->nullable();
+            $t->decimal('total_cost', 12, 2)->nullable();
+            $t->decimal('total_profit', 12, 2)->nullable();
+            $t->decimal('total_expenses', 12, 2)->nullable();
+            $t->decimal('cash_sales', 12, 2)->nullable();
+            $t->decimal('total_returns', 12, 2)->nullable();
+            $t->text('notes')->nullable();
+            $t->text('report_snapshot')->nullable();
+            $t->dateTime('report_sent_at')->nullable();
+            $t->string('report_sent_to')->nullable();
+            $t->timestamps();
+        });
+
+        foreach (['stock_takes', 'stock_take_items', 'stock_take_unmatched', 'stock_adjustments'] as $table) {
+            Schema::create($table, function (Blueprint $t) {
+                $t->id();
+                $t->unsignedBigInteger('company_id')->nullable();
+                $t->unsignedBigInteger('stock_take_id')->nullable();
+                $t->unsignedBigInteger('bidhaa_id')->nullable();
+                $t->string('status')->nullable();
+                $t->timestamps();
+            });
+        }
+
+        Schema::create('uzalishajis', function (Blueprint $t) {
+            $t->id();
+            $t->unsignedBigInteger('company_id')->nullable();
+            $t->unsignedBigInteger('bidhaa_id')->nullable();
+            $t->unsignedBigInteger('mtumiaji_id')->nullable();
+            $t->unsignedBigInteger('mfanyakazi_id')->nullable();
+            $t->date('tarehe')->nullable();
+            $t->string('jina')->nullable();
+            $t->string('status')->nullable();
+            $t->boolean('imekamilika')->default(false);
+            $t->timestamps();
+        });
+
+        Schema::create('uzalishaji_gharama', function (Blueprint $t) {
+            $t->id();
+            $t->unsignedBigInteger('uzalishaji_id')->nullable();
+            $t->unsignedBigInteger('company_id')->nullable();
+            $t->string('jina')->nullable();
+            $t->decimal('kiasi', 12, 2)->default(1);
+            $t->decimal('gharama', 12, 2)->default(0);
+            $t->timestamps();
+        });
+
+        Schema::create('banking', function (Blueprint $t) {
+            $t->id();
+            $t->unsignedBigInteger('company_id')->nullable();
+            $t->unsignedBigInteger('mfanyakazi_id')->nullable();
+            $t->string('benki')->nullable();
+            $t->decimal('kiasi', 12, 2)->default(0);
+            $t->decimal('saldo_baada_ya_banking', 12, 2)->nullable();
+            $t->text('maelezo')->nullable();
+            $t->date('tarehe')->nullable();
+            $t->string('status')->nullable();
+            $t->timestamps();
+        });
+
+        Schema::create('mengineyo', function (Blueprint $t) {
+            $t->id();
+            $t->unsignedBigInteger('company_id')->nullable();
+            $t->unsignedBigInteger('mfanyakazi_id')->nullable();
+            $t->string('chanzo')->nullable();
+            $t->decimal('kiasi', 12, 2)->default(0);
+            $t->text('maelezo')->nullable();
+            $t->date('tarehe')->nullable();
+            $t->string('aina')->nullable();
+            $t->timestamps();
+        });
+
+        Schema::create('employee_salaries', function (Blueprint $t) {
+            $t->id();
+            $t->unsignedBigInteger('company_id')->nullable();
+            $t->unsignedBigInteger('mfanyakazi_id')->nullable();
+            $t->decimal('salary_amount', 12, 2)->default(0);
+            $t->string('currency')->nullable();
+            $t->string('frequency')->nullable();
+            $t->date('effective_date')->nullable();
+            $t->text('remarks')->nullable();
+            $t->unsignedBigInteger('created_by')->nullable();
+            $t->timestamps();
+        });
+
+        Schema::create('employee_salary_deductions', function (Blueprint $t) {
+            $t->id();
+            $t->unsignedBigInteger('company_id')->nullable();
+            $t->unsignedBigInteger('mfanyakazi_id')->nullable();
+            $t->unsignedBigInteger('order_id')->nullable();
+            $t->decimal('amount', 12, 2)->default(0);
+            $t->string('reason')->nullable();
+            $t->string('status')->nullable();
+            $t->text('remarks')->nullable();
+            $t->unsignedBigInteger('approved_by')->nullable();
+            $t->dateTime('approved_at')->nullable();
+            $t->timestamps();
+        });
+
+        Schema::create('product_cleanup_logs', function (Blueprint $t) {
+            $t->id();
+            $t->unsignedBigInteger('company_id')->nullable();
+            $t->unsignedBigInteger('user_id')->nullable();
+            $t->string('action')->nullable();
+            $t->text('criteria')->nullable();
+            $t->unsignedInteger('product_count')->default(0);
+            $t->text('products')->nullable();
+            $t->string('ip_address')->nullable();
+            $t->timestamps();
+        });
+
+        Schema::create('activity_logs', function (Blueprint $t) {
+            $t->id();
+            $t->unsignedBigInteger('company_id')->nullable();
+            $t->unsignedBigInteger('user_id')->nullable();
+            $t->unsignedBigInteger('mfanyakazi_id')->nullable();
+            $t->string('user_name')->nullable();
+            $t->string('user_role')->nullable();
+            $t->string('activity_type')->nullable();
+            $t->text('description')->nullable();
+            $t->string('model_type')->nullable();
+            $t->unsignedBigInteger('model_id')->nullable();
+            $t->decimal('amount', 12, 2)->nullable();
+            $t->string('ip_address')->nullable();
+            $t->text('user_agent')->nullable();
+            $t->timestamp('created_at')->nullable();
+        });
+
+        Schema::create('login_histories', function (Blueprint $t) {
+            $t->id();
+            $t->unsignedBigInteger('user_id')->nullable();
+            $t->unsignedBigInteger('mfanyakazi_id')->nullable();
+            $t->unsignedBigInteger('company_id')->nullable();
+            $t->dateTime('login_at')->nullable();
+            $t->dateTime('logout_at')->nullable();
+            $t->string('ip_address')->nullable();
+            $t->timestamps();
+        });
+
+        Schema::create('sms_logs', function (Blueprint $t) {
+            $t->id();
+            $t->unsignedBigInteger('company_id')->nullable();
+            $t->string('recipient')->nullable();
+            $t->text('message')->nullable();
+            $t->string('status')->nullable();
+            $t->string('status_description')->nullable();
+            $t->unsignedInteger('sms_count')->default(1);
+            $t->string('reference')->nullable();
+            $t->dateTime('sent_at')->nullable();
+            $t->timestamps();
+        });
+
+        Schema::create('personal_access_tokens', function (Blueprint $t) {
+            $t->id();
+            $t->string('tokenable_type');
+            $t->unsignedBigInteger('tokenable_id');
+            $t->string('name');
+            $t->string('token', 64)->unique();
+            $t->text('abilities')->nullable();
+            $t->dateTime('last_used_at')->nullable();
+            $t->dateTime('expires_at')->nullable();
+            $t->timestamps();
+            $t->index(['tokenable_type', 'tokenable_id']);
+        });
+    }
+}

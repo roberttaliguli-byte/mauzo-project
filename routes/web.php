@@ -16,6 +16,7 @@ use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\CompanyController;
 use App\Http\Controllers\PasswordController;
 use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\BranchController;
 use App\Http\Controllers\LandingController;
 use App\Http\Controllers\AdminController;
 use App\Http\Controllers\ReportController as MainReportController;
@@ -82,7 +83,7 @@ Route::post('/reset-password', [AuthController::class, 'resetPassword'])
 // =========================
 // Routes accessible by both guards (boss and employee)
 // =========================
-Route::middleware(['auth.any'])->group(function () {
+Route::middleware(['auth.any', 'branch.resolve'])->group(function () {
     
     // Auth & Profile routes
     Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
@@ -376,8 +377,33 @@ Route::prefix('bidhaa')->group(function () {
 // =========================
 // Boss only routes - Changed to auth.any to allow mkubwa employees
 // =========================
-Route::middleware(['auth.any'])->group(function () {
+Route::middleware(['auth.any', 'branch.resolve'])->group(function () {
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
+
+    // ================================
+    // Multi-branch management (matawi)
+    // ================================
+    Route::get('/matawi-yote', [BranchController::class, 'consolidated'])->name('matawi-yote');
+    Route::get('/branches', [BranchController::class, 'index'])->name('branches.index');
+    Route::post('/branches', [BranchController::class, 'store'])->name('branches.store');
+    Route::post('/branches/switch', [BranchController::class, 'switchBranch'])->name('branches.switch');
+    Route::post('/branches/{branch}/switch', [BranchController::class, 'switchBranch'])->name('branches.switch.id');
+    Route::put('/branches/{branch}', [BranchController::class, 'update'])->name('branches.update');
+    Route::patch('/branches/{branch}', [BranchController::class, 'update']);
+    Route::post('/branches/{branch}/activate', [BranchController::class, 'activate'])->name('branches.activate');
+    Route::post('/branches/{branch}/deactivate', [BranchController::class, 'deactivate'])->name('branches.deactivate');
+    Route::delete('/branches/{branch}', [BranchController::class, 'destroy'])->name('branches.destroy');
+
+    // Unganisha Biashara Zilizopo (web actions; approval also via email link)
+    Route::post('/branches/merge-requests', [BranchController::class, 'storeMergeRequest'])->name('branches.merge.store');
+    Route::post('/branches/merge-requests/{id}/cancel', [BranchController::class, 'cancelMergeRequest'])->name('branches.merge.cancel')->whereNumber('id');
+    Route::post('/branches/merge-requests/{id}/confirm', [BranchController::class, 'confirmMergeRequest'])->name('branches.merge.confirm')->whereNumber('id');
+    Route::post('/branches/merge-requests/{id}/approve', [BranchController::class, 'approveMergeRequest'])->name('branches.merge.approve')->whereNumber('id');
+    Route::post('/branches/merge-requests/{id}/reject', [BranchController::class, 'rejectMergeRequest'])->name('branches.merge.reject')->whereNumber('id');
+
+    // Habari / Matangazo posted by admin (profile dropdown link)
+    Route::get('/habari', [\App\Http\Controllers\AdvertisementController::class, 'index'])->name('advertisements.index');
+    Route::post('/habari/{id}/seen', [\App\Http\Controllers\AdvertisementController::class, 'seen'])->name('advertisements.seen')->whereNumber('id');
     Route::get('/uchambuzi', [UchambuziController::class, 'index'])->name('uchambuzi.index');
     Route::get('/uchambuzi/mwenendo', [UchambuziController::class, 'mwenendoRange'])->name('uchambuzi.mwenendo.range');
     Route::get('/uchambuzi/all-activities', [App\Http\Controllers\UchambuziController::class, 'getAllActivities'])->name('uchambuzi.all-activities');
@@ -521,6 +547,17 @@ Route::middleware(['auth', 'role:admin'])
         // Company Statistics
         Route::get('/company-statistics', [App\Http\Controllers\Admin\CompanyStatisticsController::class, 'index'])
             ->name('company-statistics');
+
+        // Unganisha Biashara Zilizopo — admin approval of merge requests
+        Route::get('/merge-requests', [\App\Http\Controllers\Admin\MergeRequestController::class, 'index'])->name('merge-requests.index');
+        Route::post('/merge-requests/{id}/approve', [\App\Http\Controllers\Admin\MergeRequestController::class, 'approve'])->name('merge-requests.approve')->whereNumber('id');
+        Route::post('/merge-requests/{id}/reject', [\App\Http\Controllers\Admin\MergeRequestController::class, 'reject'])->name('merge-requests.reject')->whereNumber('id');
+        Route::post('/merge-requests/{id}/confirm', [\App\Http\Controllers\Admin\MergeRequestController::class, 'confirm'])->name('merge-requests.confirm')->whereNumber('id');
+        Route::post('/merge-requests/{id}/cancel', [\App\Http\Controllers\Admin\MergeRequestController::class, 'cancel'])->name('merge-requests.cancel')->whereNumber('id');
+
+        // Matangazo / Habari (advertisements posted by admin)
+        Route::resource('advertisements', \App\Http\Controllers\Admin\AdvertisementController::class)
+            ->only(['index', 'create', 'store', 'edit', 'update', 'destroy']);
 
         // ADD THIS API ROUTE HERE - After company-statistics, before reports group
         Route::get('/api/companies-data', function() {
@@ -688,6 +725,13 @@ Route::get('/debug-payment-flow', function() {
 
 
 // =========================
+// Unganisha Biashara — email approval link (public landing, auth to respond)
+// =========================
+Route::get('/merge/{token}', [BranchController::class, 'mergeLanding'])->name('merge.landing');
+Route::post('/merge/{token}/approve', [BranchController::class, 'mergeApproveByToken'])->middleware('auth')->name('merge.approve.token');
+Route::post('/merge/{token}/reject', [BranchController::class, 'mergeRejectByToken'])->middleware('auth')->name('merge.reject.token');
+
+// =========================
 // PesaPal callbacks (public - no auth)
 // =========================
 Route::get('/pesapal/callback', [App\Http\Controllers\PaymentController::class, 'callback'])
@@ -700,7 +744,7 @@ Route::get('/pesapal/ipn', [App\Http\Controllers\PaymentController::class, 'ipn'
 
 
 // Mengineyo Routes (Single Controller)
-Route::prefix('mengineyo')->name('mengineyo.')->group(function () {
+Route::prefix('mengineyo')->name('mengineyo.')->middleware(['auth.any', 'branch.resolve'])->group(function () {
     Route::get('/', [MengineyoController::class, 'index'])->name('index');
     
     // Mengineyo (Other Income) Routes

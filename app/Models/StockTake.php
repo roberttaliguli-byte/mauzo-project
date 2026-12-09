@@ -6,6 +6,8 @@ use Illuminate\Database\Eloquent\Model;
 
 class StockTake extends Model
 {
+    use \App\Concerns\BelongsToBranch;
+
     protected $guarded = [];
 
     protected $casts = [

@@ -9,6 +9,7 @@ use App\Models\Company;
 use App\Models\User;
 use Carbon\Carbon;
 use App\Models\CompanyComment;
+use Illuminate\Support\Facades\Schema;
 
 
 class AdminController extends Controller
@@ -22,8 +23,11 @@ class AdminController extends Controller
         $search = $request->input('search');
         $status = $request->input('status');
         
-        // Base query for companies
+        // Base query for companies (with per-company branch totals when available)
         $query = Company::query();
+        if (Schema::hasTable('branches')) {
+            $query->withCount('branches');
+        }
         
         // Apply search if provided - search across all columns
         if ($search && !empty($search)) {

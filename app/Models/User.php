@@ -22,6 +22,7 @@ class User extends Authenticatable
 // inside User model
 protected $fillable = [
     'company_id',
+    'preferred_branch_id',
     'username',
     'name',
     'email',
@@ -35,6 +36,24 @@ protected $fillable = [
 public function company()
 {
     return $this->belongsTo(\App\Models\Company::class);
+}
+
+public function preferredBranch()
+{
+    return $this->belongsTo(\App\Models\Branch::class, 'preferred_branch_id');
+}
+
+/** Branches assigned to a restricted (merged secondary) boss user. */
+public function accessibleBranches()
+{
+    return $this->belongsToMany(\App\Models\Branch::class, 'branch_user', 'user_id', 'branch_id')
+        ->withPivot(['access_level'])
+        ->withTimestamps();
+}
+
+public function branchAssignments()
+{
+    return $this->hasMany(\App\Models\BranchUser::class);
 }
 
     /**

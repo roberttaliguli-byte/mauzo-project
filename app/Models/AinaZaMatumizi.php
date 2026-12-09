@@ -8,15 +8,17 @@ use Illuminate\Database\Eloquent\Model;
 class AinaZaMatumizi extends Model
 {
     use HasFactory;
+    use \App\Concerns\BelongsToBranch;
 
     protected $table = 'aina_za_matumizi';
-    
+
     protected $fillable = [
         'jina',
         'maelezo',
         'rangi',
         'kategoria',
-        'company_id'
+        'company_id',
+        'branch_id'
     ];
 
     /**

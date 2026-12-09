@@ -47,21 +47,11 @@ class MauzoController extends Controller
         return $user ? $user->company_id : null;
     }
 
-    private function generateReceiptNo($companyId)
+    /** Receipt numbers follow the branch: MS[-CODE]-YYYYMMDD-XXXX, counted per branch. */
+    private function generateReceiptNo($companyId, $branchId = null)
     {
-        $date = Carbon::now()->format('Ymd');
-        $prefix = "MS-{$date}-";
-        $lastReceipt = Mauzo::where('company_id', $companyId)
-            ->where('receipt_no', 'like', $prefix . '%')
-            ->orderBy('receipt_no', 'desc')
-            ->first();
-        if ($lastReceipt) {
-            $lastNumber = intval(substr($lastReceipt->receipt_no, strlen($prefix)));
-            $newNumber = str_pad($lastNumber + 1, 4, '0', STR_PAD_LEFT);
-        } else {
-            $newNumber = '0001';
-        }
-        return $prefix . $newNumber;
+        return app(\App\Services\BranchService::class)
+            ->nextSalesReceiptNo($companyId ? (int) $companyId : null, $branchId ? (int) $branchId : null);
     }
 
     private function checkDoubleSaleInController($bidhaaId, $companyId)
@@ -217,6 +207,7 @@ class MauzoController extends Controller
         $jumlaQuery = DB::table('mauzos')
             ->join('bidhaas', 'mauzos.bidhaa_id', '=', 'bidhaas.id')
             ->where('mauzos.company_id', $companyId)
+            ->when(true, fn ($q) => app(\App\Services\BranchContext::class)->applyToQuery($q, 'mauzos.branch_id'))
             ->whereDate('mauzos.created_at', $jumlaDate)
             ->when($jumlaSearch, function($q) use ($jumlaSearch) {
                 $q->where(function($sub) use ($jumlaSearch) {
@@ -522,7 +513,7 @@ class MauzoController extends Controller
             }
 
             $bidhaa->decrement('idadi', $request->idadi);
-            $receiptNo = $this->generateReceiptNo($companyId);
+            $receiptNo = $this->generateReceiptNo($companyId, $bidhaa->branch_id);
             $saleDate = $this->getSaleDate($request);
 
             $mauzo = new Mauzo();

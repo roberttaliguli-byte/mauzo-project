@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Auth;
 class Uzalishaji extends Model
 {
     use HasFactory;
+    use \App\Concerns\BelongsToBranch;
 
     protected $table = 'uzalishajis';
 
@@ -29,6 +30,7 @@ class Uzalishaji extends Model
         'faida_ya_jumla',
         'bidhaa_id',
         'company_id',
+        'branch_id',
         'mtumiaji_id',
         'mfanyakazi_id',
         'imekamilika',

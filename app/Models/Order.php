@@ -9,9 +9,11 @@ use Illuminate\Database\Eloquent\Model;
 class Order extends Model
 {
     use HasFactory;
+    use \App\Concerns\BelongsToBranch;
 
     protected $fillable = [
         'company_id',
+        'branch_id',
         'order_number',
         'customer_id',
         'customer_name',

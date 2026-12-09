@@ -282,6 +282,7 @@
                     <tr class="bg-gray-50/80 border-b border-gray-100">
                         <th class="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">#</th>
                         <th class="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">Kampuni</th>
+                        <th class="px-6 py-4 text-center text-xs font-semibold text-gray-700 uppercase tracking-wider">Matawi</th>
                         <th class="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">Mmiliki</th>
                         <th class="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">Simu</th>
                         <th class="px-6 py-4 text-left text-xs font-semibold text-gray-700 uppercase tracking-wider">Kifurushi</th>
@@ -302,13 +303,23 @@
                                     <i class="fas fa-building text-emerald-600 text-sm"></i>
                                 </div>
                                 <div>
-                                    <div class="text-sm font-semibold text-gray-900">{{ $company->company_name }}</div>
+                                    <div class="text-sm font-semibold text-gray-900">{{ $company->company_name }}
+                                        @if($company->merged_into_company_id ?? false)
+                                            <span class="ml-1 inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-medium bg-purple-50 text-purple-700 border border-purple-200">Imeunganishwa</span>
+                                        @endif
+                                    </div>
                                     <div class="text-xs text-gray-500 flex items-center space-x-1 mt-1">
                                         <i class="fas fa-map-marker-alt text-gray-400 text-xs"></i>
                                         <span>{{ $company->region ?? 'Mkoa haujabainishwa' }}</span>
                                     </div>
                                 </div>
                             </div>
+                        </td>
+                        <td class="px-6 py-4 whitespace-nowrap text-center">
+                            <span class="inline-flex items-center space-x-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-green-50 text-green-700 border border-green-200">
+                                <i class="fas fa-code-branch text-xs"></i>
+                                <span>{{ $company->branches_count ?? 0 }}</span>
+                            </span>
                         </td>
                         <td class="px-6 py-4 whitespace-nowrap">
                             <div class="text-sm text-gray-900 font-medium">{{ $company->owner_name }}</div>

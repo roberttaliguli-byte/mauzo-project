@@ -53,6 +53,43 @@ class WafanyakaziController extends Controller
     }
 
     /**
+     * Validate branch assignment for employee create/update.
+     * Returns an error message, or null when valid.
+     * Boss (web guard) may assign any active company branch; a mkubwa
+     * employee may only assign branches they themselves can access.
+     */
+    private function validateEmployeeBranches(array $branchIds): ?string
+    {
+        if (!Schema::hasTable('branches')) {
+            return null;
+        }
+
+        $companyId = (int) $this->getCompanyId();
+        $ids = array_values(array_unique(array_map('intval', $branchIds)));
+
+        $branches = \App\Models\Branch::where('company_id', $companyId)
+            ->whereIn('id', $ids)->get();
+        if ($branches->count() !== count($ids)) {
+            return 'Moja ya matawi yaliyochaguliwa hayapatikani katika kampuni yako.';
+        }
+        if ($branches->contains(fn ($b) => !$b->is_active)) {
+            return 'Huwezi kumweka mfanyakazi katika tawi lililozimwa.';
+        }
+
+        $actor = $this->getAuthenticatedUser();
+        $isBoss = Auth::guard('web')->check()
+            && app(\App\Services\BranchService::class)->isPrimaryBoss($actor);
+        if (!$isBoss) {
+            $allowed = app(\App\Services\BranchService::class)->authorizedBranchIds($actor);
+            if (array_diff($ids, $allowed) !== []) {
+                return 'Huna ruhusa ya kuweka mfanyakazi katika matawi yote uliyochagua.';
+            }
+        }
+
+        return null;
+    }
+
+    /**
      * Get company name
      */
     private function getCompanyName()
@@ -207,7 +244,10 @@ class WafanyakaziController extends Controller
                 'salary' => 'nullable|numeric|min:0',
                 'allow_counter_access' => 'nullable|boolean',
                 'remarks' => 'nullable|string|max:500',
-                'getini' => 'nullable|in:simama,ingia'
+                'getini' => 'nullable|in:simama,ingia',
+                'branch_id' => 'nullable|integer',
+                'branch_ids' => 'nullable|array',
+                'branch_ids.*' => 'integer'
             ]);
 
             if ($validator->fails()) {
@@ -219,6 +259,21 @@ class WafanyakaziController extends Controller
                     ], 422);
                 }
                 return redirect()->back()->withErrors($validator)->withInput();
+            }
+
+            // Branch assignment: the employee works in (and lands on) this branch.
+            $branchIds = $request->input('branch_ids');
+            if (($branchIds === null || $branchIds === []) && $request->filled('branch_id')) {
+                $branchIds = [(int) $request->branch_id];
+            }
+            if ($branchIds !== null && $branchIds !== []) {
+                $branchError = $this->validateEmployeeBranches($branchIds);
+                if ($branchError) {
+                    if ($request->ajax() || $request->wantsJson()) {
+                        return response()->json(['success' => false, 'message' => $branchError], 422);
+                    }
+                    return redirect()->back()->with('error', $branchError)->withInput();
+                }
             }
 
             $data = [
@@ -242,7 +297,19 @@ class WafanyakaziController extends Controller
                 'active' => true
             ];
 
+            if ($branchIds !== null && $branchIds !== []) {
+                $data['branch_id'] = (int) $branchIds[0];
+            }
+
             $employee = Wafanyakazi::create($data);
+
+            // Assign to their branch (defaults to the branch stamped by the
+            // branch context / company default inside the service).
+            app(\App\Services\BranchService::class)->syncEmployeeBranches(
+                $employee,
+                $branchIds ?? ($employee->branch_id ? [(int) $employee->branch_id] : []),
+                $branchIds[0] ?? ($employee->branch_id ? (int) $employee->branch_id : null)
+            );
 
             Log::info('Employee created', [
                 'employee_id' => $employee->id,
@@ -301,7 +368,10 @@ class WafanyakaziController extends Controller
                 'uwezo' => 'nullable|in:mdogo,mkubwa',
                 'salary' => 'nullable|numeric|min:0',
                 'allow_counter_access' => 'nullable|boolean',
-                'remarks' => 'nullable|string|max:500'
+                'remarks' => 'nullable|string|max:500',
+                'branch_id' => 'nullable|integer',
+                'branch_ids' => 'nullable|array',
+                'branch_ids.*' => 'integer'
             ]);
 
             if ($validator->fails()) {
@@ -315,7 +385,21 @@ class WafanyakaziController extends Controller
                 return redirect()->back()->withErrors($validator)->withInput();
             }
 
-            $data = $request->except(['password', '_token', '_method']);
+            $branchIds = $request->input('branch_ids');
+            if (($branchIds === null || $branchIds === []) && $request->filled('branch_id')) {
+                $branchIds = [(int) $request->branch_id];
+            }
+            if ($branchIds !== null && $branchIds !== []) {
+                $branchError = $this->validateEmployeeBranches($branchIds);
+                if ($branchError) {
+                    if ($request->ajax() || $request->wantsJson()) {
+                        return response()->json(['success' => false, 'message' => $branchError], 422);
+                    }
+                    return redirect()->back()->with('error', $branchError)->withInput();
+                }
+            }
+
+            $data = $request->except(['password', '_token', '_method', 'branch_id', 'branch_ids']);
 
             if ($request->filled('password')) {
                 $data['password'] = bcrypt($request->password);
@@ -332,6 +416,10 @@ class WafanyakaziController extends Controller
             }
 
             $mfanyakazi->update($data);
+
+            if ($branchIds !== null && $branchIds !== []) {
+                app(\App\Services\BranchService::class)->syncEmployeeBranches($mfanyakazi, $branchIds, (int) $branchIds[0]);
+            }
 
             Log::info('Employee updated', [
                 'employee_id' => $mfanyakazi->id,

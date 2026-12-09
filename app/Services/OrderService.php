@@ -160,17 +160,9 @@ class OrderService
 
     private function generateOrderNumber()
     {
-        $prefix = 'ORD-' . date('Ymd');
-        $lastOrder = Order::where('order_number', 'like', $prefix . '%')
-            ->orderBy('order_number', 'desc')->first();
-        
-        if ($lastOrder) {
-            $lastNumber = intval(substr($lastOrder->order_number, -4));
-            $newNumber = str_pad($lastNumber + 1, 4, '0', STR_PAD_LEFT);
-        } else {
-            $newNumber = '0001';
-        }
-        
-        return $prefix . '-' . $newNumber;
+        // Per-branch order numbers: ORD[-CODE]-YYYYMMDD-XXXX.
+        return app(BranchService::class)->nextOrderNumber(
+            $this->companyId ? (int) $this->companyId : null
+        );
     }
 }

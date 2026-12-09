@@ -11,6 +11,7 @@ class Wafanyakazi extends Authenticatable
 {
     use HasFactory;
     use HasApiTokens;
+    use \App\Concerns\BelongsToBranch;
     protected $table = 'wafanyakazis';
 
     protected $fillable = [
@@ -27,6 +28,8 @@ class Wafanyakazi extends Authenticatable
         'tarehe_kuzaliwa',
         'getini',
         'company_id',
+        'branch_id',
+        'preferred_branch_id',
         'uwezo',
         'salary',
         'salary_currency',
@@ -64,6 +67,64 @@ class Wafanyakazi extends Authenticatable
     public function company()
     {
         return $this->belongsTo(Company::class);
+    }
+
+    /** Primary/home branch (mirrors the is_primary pivot row). */
+    public function primaryBranch()
+    {
+        return $this->belongsTo(Branch::class, 'branch_id');
+    }
+
+    public function preferredBranch()
+    {
+        return $this->belongsTo(Branch::class, 'preferred_branch_id');
+    }
+
+    /** All branches this employee may work in (branch_mfanyakazi pivot). */
+    public function branches()
+    {
+        return $this->belongsToMany(Branch::class, 'branch_mfanyakazi', 'mfanyakazi_id', 'branch_id')
+            ->withPivot(['access_level', 'is_primary'])
+            ->withTimestamps();
+    }
+
+    public function branchAssignments()
+    {
+        return $this->hasMany(BranchMfanyakazi::class, 'mfanyakazi_id');
+    }
+
+    /**
+     * Employee directory scope: primary branch OR any pivot assignment.
+     * Falls back to a plain branch_id filter when the pivot is unavailable.
+     */
+    public static function applyBranchScope(\Illuminate\Database\Eloquent\Builder $query, int $branchId): void
+    {
+        $table = 'wafanyakazis';
+        $hasBranchCol = false;
+        $hasPivot = false;
+        try {
+            $hasBranchCol = \Illuminate\Support\Facades\Schema::hasColumn($table, 'branch_id');
+            $hasPivot = \Illuminate\Support\Facades\Schema::hasTable('branch_mfanyakazi');
+        } catch (\Throwable $e) {
+        }
+
+        if (!$hasBranchCol && !$hasPivot) {
+            return;
+        }
+
+        $query->where(function ($q) use ($table, $branchId, $hasBranchCol, $hasPivot) {
+            if ($hasBranchCol) {
+                $q->where("{$table}.branch_id", $branchId);
+            }
+            if ($hasPivot) {
+                $q->orWhereExists(function ($sub) use ($table, $branchId) {
+                    $sub->selectRaw('1')
+                        ->from('branch_mfanyakazi')
+                        ->whereColumn('branch_mfanyakazi.mfanyakazi_id', "{$table}.id")
+                        ->where('branch_mfanyakazi.branch_id', $branchId);
+                });
+            }
+        });
     }
 
     public function salaries()

@@ -11,11 +11,13 @@ use Illuminate\Support\Facades\DB;
 class ShiftSession extends Model
 {
     use HasFactory;
+    use \App\Concerns\BelongsToBranch;
 
     protected $table = 'shift_sessions';
 
     protected $fillable = [
         'company_id',
+        'branch_id',
         'user_id',
         'mfanyakazi_id',
         'status',

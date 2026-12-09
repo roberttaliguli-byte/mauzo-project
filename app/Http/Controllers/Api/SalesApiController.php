@@ -361,7 +361,8 @@ class SalesApiController extends Controller
 
             $mauzo = new Mauzo();
             $mauzo->company_id     = $companyId;
-            $mauzo->receipt_no     = $this->nextReceiptNo($companyId);
+            $mauzo->branch_id      = $bidhaa->branch_id;
+            $mauzo->receipt_no     = $this->nextReceiptNo($companyId, $bidhaa->branch_id);
             $mauzo->bidhaa_id      = $bidhaa->id;
             $mauzo->idadi          = $pricing['quantity'];
             $mauzo->bei            = $pricing['price'];
@@ -434,6 +435,11 @@ class SalesApiController extends Controller
             return $this->jsonError('Bidhaa haipatikani.', 404);
         }
 
+        // A supplied customer must belong to this branch (branch scope hides others).
+        if (!empty($data['mteja_id']) && !Mteja::where('company_id', $companyId)->find($data['mteja_id'])) {
+            return $this->jsonError('Mteja haipatikani katika tawi hili.', 404);
+        }
+
         try {
             $pricing = $this->pricedSale($bidhaa, $data);
         } catch (ValidationException $e) {
@@ -468,6 +474,7 @@ class SalesApiController extends Controller
                 $mteja = Mteja::firstOrCreate(
                     [
                         'company_id' => $companyId,
+                        'branch_id'  => $bidhaa->branch_id,
                         'jina'       => $data['jina_mkopaji'],
                         'simu'       => $data['simu'],
                     ]
@@ -477,6 +484,7 @@ class SalesApiController extends Controller
 
             $deni = Madeni::create([
                 'company_id'    => $companyId,
+                'branch_id'     => $bidhaa->branch_id,
                 'bidhaa_id'     => $bidhaa->id,
                 'mteja_id'      => $mtejaId,
                 'idadi'         => $pricing['quantity'],
@@ -670,21 +678,10 @@ class SalesApiController extends Controller
         ];
     }
 
-    private function nextReceiptNo(int $companyId): string
+    /** Receipt numbers follow the branch: MS[-CODE]-YYYYMMDD-XXXX, counted per branch. */
+    private function nextReceiptNo(int $companyId, ?int $branchId = null): string
     {
-        $date   = Carbon::now()->format('Ymd');
-        $prefix = "MS-{$date}-";
-
-        $last = Mauzo::where('company_id', $companyId)
-            ->where('receipt_no', 'like', $prefix . '%')
-            ->orderByDesc('receipt_no')
-            ->first();
-
-        $next = $last
-            ? intval(substr($last->receipt_no, strlen($prefix))) + 1
-            : 1;
-
-        return $prefix . str_pad((string) $next, 4, '0', STR_PAD_LEFT);
+        return app(\App\Services\BranchService::class)->nextSalesReceiptNo($companyId, $branchId);
     }
 
     private function jsonError(string $message, int $status = 422)

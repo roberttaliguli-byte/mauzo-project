@@ -7,10 +7,12 @@ use Illuminate\Database\Eloquent\Model;
 
 class Mengineyo extends Model
 {
+    use \App\Concerns\BelongsToBranch;
+
     protected $table = 'mengineyo';
-    
+
     protected $fillable = [
-        'chanzo', 'kiasi', 'maelezo', 'tarehe', 'aina', 'mfanyakazi_id', 'company_id'
+        'chanzo', 'kiasi', 'maelezo', 'tarehe', 'aina', 'mfanyakazi_id', 'company_id', 'branch_id'
     ];
     
     protected $casts = [

@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Model;
 class Mteja extends Model
 {
     use HasFactory;
+    use \App\Concerns\BelongsToBranch;
 
     protected $fillable = [
         'jina',
@@ -17,6 +18,7 @@ class Mteja extends Model
         'anapoishi',
         'maelezo',
         'company_id',
+        'branch_id',
         'customer_code',
         'registered_from', // 'boss' or 'showcase'
     ];
@@ -38,7 +40,7 @@ class Mteja extends Model
         
         // Check if code already exists
         $baseCode = $prefix . $companyCode . $phoneCode;
-        $existing = self::where('company_id', $companyId)
+        $existing = self::withoutGlobalScope('branch')->where('company_id', $companyId)
             ->where('customer_code', $baseCode)
             ->first();
         
@@ -60,7 +62,8 @@ class Mteja extends Model
         $year = date('Y');
         $month = date('m');
         
-        $lastCustomer = self::where('company_id', $companyId)
+        // Customer codes stay unique company-wide, not per branch.
+        $lastCustomer = self::withoutGlobalScope('branch')->where('company_id', $companyId)
             ->where('customer_code', 'LIKE', $prefix . $year . $month . '%')
             ->orderBy('customer_code', 'desc')
             ->first();

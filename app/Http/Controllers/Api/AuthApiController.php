@@ -88,6 +88,8 @@ class AuthApiController extends Controller
 
         $token = $user->createToken('mobile:' . $user->id)->plainTextToken;
 
+        $branchPayload = app(\App\Services\BranchService::class)->actorPayload($user);
+
         return response()->json([
             'token' => $token,
             'guard' => 'web',
@@ -104,6 +106,11 @@ class AuthApiController extends Controller
                     'package'      => $user->company->package ?? null,
                     'package_end'  => $user->company->package_end ?? null,
                 ] : null,
+                'branches'              => $branchPayload['branches'],
+                'branch_id'             => $branchPayload['branch_id'],
+                'current_branch'        => $branchPayload['current_branch'],
+                'default_branch_id'     => $branchPayload['default_branch_id'],
+                'can_view_all_branches' => $branchPayload['can_view_all_branches'],
             ],
         ]);
     }
@@ -151,6 +158,8 @@ class AuthApiController extends Controller
 
         $token = $emp->createToken('mobile-emp:' . $emp->id)->plainTextToken;
 
+        $branchPayload = app(\App\Services\BranchService::class)->actorPayload($emp);
+
         return response()->json([
             'token' => $token,
             'guard' => 'mfanyakazi',
@@ -169,6 +178,11 @@ class AuthApiController extends Controller
                     'package'      => $company->package ?? null,
                     'package_end'  => $company->package_end ?? null,
                 ],
+                'branches'              => $branchPayload['branches'],
+                'branch_id'             => $branchPayload['branch_id'],
+                'current_branch'        => $branchPayload['current_branch'],
+                'default_branch_id'     => $branchPayload['default_branch_id'],
+                'can_view_all_branches' => $branchPayload['can_view_all_branches'],
             ],
         ]);
     }
@@ -194,12 +208,19 @@ class AuthApiController extends Controller
         $token = $request->user()->currentAccessToken();
         $guard = str_starts_with($token->name, 'mobile-emp:') ? 'mfanyakazi' : 'web';
 
+        $branchPayload = app(\App\Services\BranchService::class)->actorPayload($u);
+
         $payload = [
             'id'         => $u->id,
             'username'   => $u->username,
             'role'       => $u->role,
             'company_id' => $u->company_id,
             'guard'      => $guard,
+            'branches'              => $branchPayload['branches'],
+            'branch_id'             => $branchPayload['branch_id'],
+            'current_branch'        => $branchPayload['current_branch'],
+            'default_branch_id'     => $branchPayload['default_branch_id'],
+            'can_view_all_branches' => $branchPayload['can_view_all_branches'],
         ];
 
         if ($guard === 'mfanyakazi') {

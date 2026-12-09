@@ -9,11 +9,13 @@ use Illuminate\Database\Eloquent\Model;
 class EmployeeSalary extends Model
 {
     use HasFactory;
+    use \App\Concerns\BelongsToBranch;
 
     protected $table = 'employee_salaries';
 
     protected $fillable = [
         'company_id',
+        'branch_id',
         'mfanyakazi_id',
         'salary_amount',
         'currency',

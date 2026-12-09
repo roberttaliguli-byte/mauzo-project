@@ -35,8 +35,10 @@ class DashboardController extends Controller
         $todayEnd = $today->copy()->endOfDay();
 
         // Modernized: DB aggregates + cache (60s) — same logic, no full table hydrates
-        // Cache key is per-company per-day, auto invalidates on next day / after 60s
-        $cacheKey = "dashboard:{$companyId}:".$today->format('Y-m-d');
+        // Cache key is per-company per-branch per-day, auto invalidates on next day / after 60s
+        $branchCachePart = app(\App\Services\BranchContext::class)->branchId()
+            ?? (app(\App\Services\BranchContext::class)->isAll() ? 'all' : 'none');
+        $cacheKey = "dashboard:{$companyId}:{$branchCachePart}:".$today->format('Y-m-d');
         $cached = Cache::remember($cacheKey, 60, function () use ($companyId, $todayStart, $todayEnd) {
             // Today's aggregates — use whereBetween (index-friendly) instead of whereDate
             $mapatoMauzo = Mauzo::where('company_id', $companyId)

@@ -10,6 +10,7 @@ use Illuminate\Support\Facades\Auth;
 class Bidhaa extends Model
 {
     use HasFactory;
+    use \App\Concerns\BelongsToBranch;
 
     protected $table = 'bidhaas';
 
@@ -25,6 +26,7 @@ class Bidhaa extends Model
         'expiry',
         'barcode',
         'company_id',
+        'branch_id',
         'image',        // Keep for backward compatibility
         'image_path',
         'image_mime_type',
@@ -402,7 +404,7 @@ class Bidhaa extends Model
         $actor = $context['actor'] ?? self::$historyContext['actor'] ?? self::historyActor();
         $source = $context['source'] ?? self::$historyContext['source'] ?? self::historySource();
 
-        return $this->histories()->create([
+        $historyData = [
             'company_id' => $this->company_id,
             'idadi_iliyoingizwa' => in_array($type, ['ingizo', 'manunuzi'], true) ? $quantity : 0,
             'idadi_iliyouzwa' => in_array($type, ['mauzo', 'kopesha'], true) ? $quantity : 0,
@@ -416,7 +418,18 @@ class Bidhaa extends Model
             'mtumiaji_jina' => $actor['name'] ?? 'Mfumo',
             'mtumiaji_guard' => $actor['guard'] ?? null,
             'chanzo' => $source,
-        ]);
+        ];
+
+        // Histories belong to the product's branch (column may be absent in
+        // legacy minimal test schemas).
+        try {
+            if (\Illuminate\Support\Facades\Schema::hasColumn('bidhaa_histories', 'branch_id')) {
+                $historyData['branch_id'] = $this->branch_id;
+            }
+        } catch (\Throwable $e) {
+        }
+
+        return $this->histories()->create($historyData);
     }
 
     public function scopeActive($query)

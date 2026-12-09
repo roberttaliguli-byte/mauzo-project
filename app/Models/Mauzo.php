@@ -9,9 +9,11 @@ use Illuminate\Database\Eloquent\Model;
 class Mauzo extends Model
 {
     use HasFactory;
+    use \App\Concerns\BelongsToBranch;
 
     protected $fillable = [
         'company_id',
+        'branch_id',
         'bidhaa_id',
         'madeni_id',
         'receipt_no',

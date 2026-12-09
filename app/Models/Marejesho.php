@@ -8,10 +8,12 @@ use Illuminate\Database\Eloquent\Model;
 class Marejesho extends Model
 {
     use HasFactory;
+    use \App\Concerns\BelongsToBranch;
 
     protected $fillable = [
         'madeni_id',
         'company_id',
+        'branch_id',
         'kiasi',
         'tarehe',
         'lipa_kwa',

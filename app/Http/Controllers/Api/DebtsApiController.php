@@ -120,6 +120,7 @@ class DebtsApiController extends Controller
         return DB::transaction(function () use ($request, $d, $companyId, $userId) {
             $repayment = Marejesho::create([
                 'company_id'   => $companyId,
+                'branch_id'    => $d->branch_id,
                 'madeni_id'    => $d->id,
                 'kiasi'        => $request->amount,
                 'tarehe'       => $request->date ?? now(),

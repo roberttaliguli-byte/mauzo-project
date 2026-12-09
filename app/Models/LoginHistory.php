@@ -7,11 +7,13 @@ use Illuminate\Database\Eloquent\Model;
 class LoginHistory extends Model
 {
     use HasFactory;
+    use \App\Concerns\StampsBranch;
 
     protected $fillable = [
         'user_id',
         'mfanyakazi_id',  // Add this for employees
         'company_id',
+        'branch_id',
         'login_at',
         'logout_at',
         'ip_address'

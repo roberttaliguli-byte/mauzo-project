@@ -462,6 +462,18 @@
         'description' => 'Dhibiti malipo na michango'
       ],
       [
+        'route' => 'admin.merge-requests.index',
+        'icon' => 'fas fa-code-branch',
+        'label' => 'Unganisha Biashara',
+        'description' => 'Idhinisha maombi ya kuunganisha biashara kuwa matawi'
+      ],
+      [
+        'route' => 'admin.advertisements.index',
+        'icon' => 'fas fa-bullhorn',
+        'label' => 'Matangazo',
+        'description' => 'Chapisha habari na matangazo kwa wateja'
+      ],
+      [
         'route' => 'admin.reports', 
         'icon' => 'fas fa-chart-bar', 
         'label' => 'Ripoti',

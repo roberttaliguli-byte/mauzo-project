@@ -9,12 +9,14 @@ use Carbon\Carbon;
 class Matumizi extends Model
 {
     use HasFactory;
+    use \App\Concerns\BelongsToBranch;
 
     protected $fillable = [
         'aina',
         'maelezo',
         'gharama',
         'company_id',
+        'branch_id',
         'shift_session_id',
         'user_id',
         'mfanyakazi_id',

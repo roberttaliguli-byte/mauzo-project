@@ -394,6 +394,7 @@ class ProductsApiController extends Controller
             'purchasePrice'  => (float) $p->bei_nunua,
             'expiry'         => $p->expiry,
             'barcode'        => $p->barcode,
+            'branch_id'      => $p->branch_id !== null ? (int) $p->branch_id : null,
             'stockStatus'    => $p->idadi <= 0 ? 'out_of_stock'
                               : ($p->idadi < 10 ? 'low_stock' : 'in_stock'),
             'isExpired'      => $p->expiry && strtotime($p->expiry) < time(),

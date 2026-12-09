@@ -92,13 +92,20 @@
         max-width: 85vw;
         z-index: 1000;
         transform: translateX(-100%);
-        transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+        transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1), width 0.3s ease;
         box-shadow: 2px 0 10px rgba(0, 0, 0, 0.15);
         overflow-y: auto;
+        overflow-x: hidden;
         -webkit-overflow-scrolling: touch;
-        background: linear-gradient(135deg, #065f46 0%, #047857 100%);
+        background: linear-gradient(180deg, #022c22 0%, #064e3b 55%, #065f46 100%);
         color: white;
     }
+
+    /* Slim amber scrollbar so the menu needs less scrolling attention */
+    .sidebar::-webkit-scrollbar { width: 6px; }
+    .sidebar::-webkit-scrollbar-track { background: transparent; }
+    .sidebar::-webkit-scrollbar-thumb { background: rgba(245, 158, 11, 0.45); border-radius: 999px; }
+    .sidebar::-webkit-scrollbar-thumb:hover { background: rgba(245, 158, 11, 0.75); }
     
     .sidebar.open {
         transform: translateX(0);
@@ -130,6 +137,40 @@
         
         .close-sidebar-btn {
             display: none;
+        }
+
+        .collapse-sidebar-btn {
+            display: flex;
+        }
+
+        /* Collapsed desktop sidebar (icons only) — toggled from the header */
+        body.sidebar-collapsed .sidebar {
+            width: 78px;
+        }
+
+        body.sidebar-collapsed .main-container {
+            margin-left: 78px;
+            width: calc(100% - 78px);
+        }
+
+        body.sidebar-collapsed .sidebar .nav-full-label,
+        body.sidebar-collapsed .sidebar .nav-short-label,
+        body.sidebar-collapsed .sidebar .nav-section-label,
+        body.sidebar-collapsed .sidebar .company-name-block,
+        body.sidebar-collapsed .sidebar .branch-selector-block {
+            display: none !important;
+        }
+
+        body.sidebar-collapsed .sidebar .sidebar-item {
+            justify-content: center;
+            padding-left: 0;
+            padding-right: 0;
+        }
+
+        body.sidebar-collapsed .sidebar .sidebar-header {
+            justify-content: center;
+            padding-left: 0.4rem;
+            padding-right: 0.4rem;
         }
     }
     
@@ -232,9 +273,27 @@
         display: flex;
         align-items: center;
         justify-content: space-between;
-        padding: 1rem;
-        border-bottom: 1px solid rgba(255,255,255,0.2);
-        background: #065f46;
+        padding: 0.8rem 1rem;
+        border-bottom: 1px solid rgba(245,158,11,0.35);
+        background: transparent;
+    }
+
+    .collapse-sidebar-btn {
+        display: none;
+        align-items: center;
+        justify-content: center;
+        width: 36px;
+        height: 36px;
+        border-radius: 50%;
+        background: rgba(255,255,255,0.12);
+        color: white;
+        transition: all 0.2s ease;
+        flex-shrink: 0;
+    }
+
+    .collapse-sidebar-btn:hover {
+        background: rgba(245,158,11,0.35);
+        color: #fde68a;
     }
     
     .logo-container {
@@ -263,14 +322,14 @@
     .sidebar-item {
         position: relative;
         transition: all 0.2s ease;
-        padding: 0.75rem 1rem;
-        margin: 0.25rem 0.5rem;
+        padding: 0.55rem 0.9rem;
+        margin: 0.12rem 0.55rem;
         border-radius: 0.5rem;
         font-size: 0.875rem;
         color: white;
         display: flex;
         align-items: center;
-        gap: 0.75rem;
+        gap: 0.65rem;
         background: transparent;
     }
     
@@ -280,15 +339,15 @@
     }
     
     .sidebar-item:hover {
-        background-color: rgba(255, 255, 255, 0.12);
+        background-color: rgba(245, 158, 11, 0.14);
     }
-    
-    /* Active navigation item */
+
+    /* Active navigation item — amber accent on dark green */
     .active-nav-item {
-        background-color: rgba(255, 255, 255, 0.18);
+        background-color: rgba(245, 158, 11, 0.22);
         position: relative;
     }
-    
+
     .active-nav-item::before {
         content: '';
         position: absolute;
@@ -297,8 +356,12 @@
         transform: translateY(-50%);
         width: 3px;
         height: 60%;
-        background: white;
+        background: #f59e0b;
         border-radius: 0 2px 2px 0;
+    }
+
+    .active-nav-item i {
+        color: #fbbf24;
     }
     
     /* Blinking animation for package expiry */
@@ -397,8 +460,9 @@
 </head>
 
 @php
-    // Helper function to get current user from any guard
-    function getCurrentUser() {
+    // Helper closures (not named functions, so repeated renders in the same
+    // process — e.g. tests — cannot fatal with "Cannot redeclare function").
+    $getCurrentUser = function () {
         if (Auth::check()) {
             return Auth::user();
         }
@@ -406,54 +470,85 @@
             return Auth::guard('mfanyakazi')->user();
         }
         return null;
-    }
-    
-    // Helper function to get current company
-    function getCurrentCompany() {
-        $user = getCurrentUser();
+    };
+
+    // Helper closure to get current company
+    $getCurrentCompany = function () use ($getCurrentUser) {
+        $user = $getCurrentUser();
         if ($user && method_exists($user, 'company')) {
             return $user->company;
         }
         return null;
-    }
-    
-    // Helper function to get package days left
-    function getPackageDaysLeft() {
-        $company = getCurrentCompany();
+    };
+
+    // Helper closure to get package days left
+    $getPackageDaysLeft = function () use ($getCurrentCompany) {
+        $company = $getCurrentCompany();
         if (!$company || !$company->package_end) {
             return 0;
         }
         $daysLeft = \Carbon\Carbon::now()->diffInDays(\Carbon\Carbon::parse($company->package_end), false);
         return max(0, ceil($daysLeft));
-    }
-    
-    // Helper function to get package name
-    function getPackageName() {
-        $company = getCurrentCompany();
+    };
+
+    // Helper closure to get package name
+    $getPackageName = function () use ($getCurrentCompany) {
+        $company = $getCurrentCompany();
         return $company ? ($company->package ?? 'Free Trial') : 'Free Trial';
-    }
-    
-    // Helper function to get package end date
-    function getPackageEndDate() {
-        $company = getCurrentCompany();
+    };
+
+    // Helper closure to get package end date
+    $getPackageEndDate = function () use ($getCurrentCompany) {
+        $company = $getCurrentCompany();
         if ($company && $company->package_end) {
             return \Carbon\Carbon::parse($company->package_end)->format('d/m/Y');
         }
         return 'N/A';
-    }
-    
+    };
+
     // Get current user and company
-    $currentUser = getCurrentUser();
-    $currentCompany = getCurrentCompany();
-    $daysLeft = getPackageDaysLeft();
-    $packageName = getPackageName();
-    $packageEndDate = getPackageEndDate();
+    $currentUser = $getCurrentUser();
+    $currentCompany = $getCurrentCompany();
+    $daysLeft = $getPackageDaysLeft();
+    $packageName = $getPackageName();
+    $packageEndDate = $getPackageEndDate();
     $userName = $currentUser ? $currentUser->name : 'Boss';
     $userRole = $currentUser ? ($currentUser->role ?? 'Mfanyakazi') : 'Meneja';
     $userInitial = $userName ? substr($userName, 0, 1) : 'B';
     $companyId = $currentCompany ? $currentCompany->id : 'default';
     $companyName = $currentCompany ? $currentCompany->company_name : 'Default Company';
     $isExpired = $currentCompany && $currentCompany->package_end ? \Carbon\Carbon::parse($currentCompany->package_end)->isPast() : true;
+
+    // Login popup advert: latest live popup ad this user has seen fewer than
+    // twice ever (and not yet this session) — not on every login.
+    $popupAdvertisement = null;
+    try {
+        $popupSubjectType = null;
+        $popupSubjectId = null;
+        if (Auth::check()) {
+            $popupSubjectType = 'user';
+            $popupSubjectId = (int) Auth::id();
+        } elseif (Auth::guard('mfanyakazi')->check()) {
+            $popupSubjectType = 'mfanyakazi';
+            $popupSubjectId = (int) Auth::guard('mfanyakazi')->id();
+        }
+        if ($popupSubjectType !== null
+            && \Illuminate\Support\Facades\Schema::hasTable('advertisements')
+            && \Illuminate\Support\Facades\Schema::hasTable('advertisement_impressions')) {
+            foreach (\App\Models\Advertisement::active()->popup()->latest()->take(10)->get() as $candidate) {
+                if (session('advertisement_seen_' . $candidate->id)) {
+                    continue;
+                }
+                $seen = \App\Models\AdvertisementImpression::countFor($popupSubjectType, $popupSubjectId, (int) $candidate->id);
+                if ($seen < \App\Models\AdvertisementImpression::MAX_IMPRESSIONS) {
+                    $popupAdvertisement = $candidate;
+                    break;
+                }
+            }
+        }
+    } catch (\Throwable $e) {
+        $popupAdvertisement = null;
+    }
 @endphp
 
 <body class="no-scroll-x" 
@@ -537,16 +632,44 @@
                     <span id="sidebar-logo-fallback" style="display:none;"
                           class="w-10 h-10 sm:w-11 sm:h-11 rounded-xl bg-white/15 text-white font-extrabold text-lg items-center justify-center">{{ $sidebarInitial }}</span>
                 </div>
-                <div class="min-w-0">
+                <div class="min-w-0 company-name-block">
                     <div class="font-bold text-base sm:text-lg leading-tight truncate">{{ $companyName }}</div>
-                    <div class="text-xs text-green-200 truncate">{{ $packageName ?? 'Boss System' }}</div>
+                    <div class="text-xs text-amber-200 truncate">{{ $packageName ?? 'Boss System' }}</div>
                 </div>
             </div>
-            <button @click="closeSidebar()" 
-                    class="close-sidebar-btn">
-                <i class="fas fa-times"></i>
-            </button>
+            <div class="flex items-center gap-2 flex-shrink-0">
+                <button type="button" @click="toggleSidebarCollapse()" class="collapse-sidebar-btn" title="Funga / Fungua menyu" aria-label="Funga au fungua menyu">
+                    <i class="fas fa-bars"></i>
+                </button>
+                <button @click="closeSidebar()"
+                        class="close-sidebar-btn">
+                    <i class="fas fa-times"></i>
+                </button>
+            </div>
         </div>
+
+        {{-- Multi-branch selector (shared by ResolveBranch middleware) --}}
+        @if(isset($userBranches) && $userBranches && ($userBranches->count() > 1 || ($canViewAllBranches ?? false)))
+        <div class="px-3 py-3 border-b border-amber-500/30 branch-selector-block">
+            <label for="sidebar-branch" class="block text-xs font-medium text-amber-200 mb-1">Tawi la Sasa</label>
+            <form method="POST" action="{{ route('branches.switch') }}">
+                @csrf
+                <select id="sidebar-branch" name="branch_id" onchange="if(this.value==='all'){window.location.href='{{ route('matawi-yote') }}';return;} this.form.submit();"
+                        class="w-full rounded-lg bg-white/10 border border-white/20 text-white text-sm px-2 py-2 focus:outline-none focus:ring-2 focus:ring-white/40">
+                    @if($canViewAllBranches ?? false)
+                    <option value="all" class="text-gray-900 font-semibold" @selected($branchContextAll ?? false)>Matawi Yote</option>
+                    @endif
+                    @foreach($userBranches as $branchOption)
+                        <option value="{{ $branchOption->id }}" class="text-gray-900"
+                            @selected(isset($activeBranch) && $activeBranch && (int) $activeBranch->id === (int) $branchOption->id)
+                            @disabled(!$branchOption->is_active)>
+                            {{ $branchOption->name }}{{ $branchOption->is_default ? ' (Msingi)' : '' }}{{ $branchOption->is_active ? '' : ' (Limezimwa)' }}
+                        </option>
+                    @endforeach
+                </select>
+            </form>
+        </div>
+        @endif
 
         <!-- Navigation Menu -->
         <nav class="flex-1 p-2 sm:p-3 overflow-y-auto">
@@ -756,6 +879,17 @@
                                        class="block px-3 py-2 text-xs sm:text-sm text-primary hover-bg">
                                         <i class="fas fa-building mr-2 w-4"></i>Taarifa ya Kampuni
                                     </a>
+                                    <a href="{{ route('branches.index') }}"
+                                       class="block px-3 py-2 text-xs sm:text-sm text-primary hover-bg">
+                                        <i class="fas fa-code-branch mr-2 w-4"></i>Matawi
+                                        @if(isset($activeBranch) && $activeBranch)
+                                            <span class="block text-[11px] text-gray-400 ml-6">{{ $activeBranch->name }}</span>
+                                        @endif
+                                    </a>
+                                    <a href="{{ route('advertisements.index') }}"
+                                       class="block px-3 py-2 text-xs sm:text-sm text-primary hover-bg">
+                                        <i class="fas fa-bullhorn mr-2 w-4"></i>Habari / Matangazo
+                                    </a>
                                     <div class="border-t my-1 border-color"></div>
                                     <form method="POST" action="{{ route('logout') }}">
                                         @csrf
@@ -784,8 +918,15 @@
     function app() {
         return {
             sidebarOpen: false,
-            
+            sidebarCollapsed: false,
+
             init() {
+                // Restore desktop collapsed/expanded preference
+                try {
+                    this.sidebarCollapsed = localStorage.getItem('sidebarCollapsed') === '1';
+                    document.body.classList.toggle('sidebar-collapsed', this.sidebarCollapsed);
+                } catch (e) {}
+
                 // Set sidebar state based on screen size
                 const isDesktop = window.innerWidth >= 1024;
                 this.sidebarOpen = isDesktop;
@@ -810,6 +951,15 @@
             
             toggleSidebar() {
                 this.sidebarOpen = !this.sidebarOpen;
+            },
+
+            // Desktop: collapse sidebar to icon rail (or expand back).
+            toggleSidebarCollapse() {
+                this.sidebarCollapsed = !this.sidebarCollapsed;
+                document.body.classList.toggle('sidebar-collapsed', this.sidebarCollapsed);
+                try {
+                    localStorage.setItem('sidebarCollapsed', this.sidebarCollapsed ? '1' : '0');
+                } catch (e) {}
             },
             
             closeSidebar() {
@@ -1157,6 +1307,84 @@ function autoNotification() {
         event.preventDefault();
     }, true);
     </script>
+
+    {{-- Login popup advertisement (auto-dismiss after 20s, or close manually) --}}
+    @if(!empty($popupAdvertisement))
+    <div id="ad-popup-overlay" class="fixed inset-0 z-[1200] flex items-center justify-center bg-black/60 p-4" role="dialog" aria-modal="true">
+        <div class="relative w-full max-w-md bg-white rounded-2xl overflow-hidden shadow-2xl">
+            <button type="button" id="ad-popup-close" aria-label="Funga tangazo"
+                    class="absolute top-2 right-2 z-10 w-9 h-9 rounded-full bg-black/50 hover:bg-black/70 text-white flex items-center justify-center">
+                <i class="fas fa-times"></i>
+            </button>
+            @if($popupAdvertisement->link_url)
+                <a href="{{ $popupAdvertisement->link_url }}" target="_blank" rel="noopener" id="ad-popup-image-link">
+                    <img src="{{ $popupAdvertisement->image_url }}" alt="{{ $popupAdvertisement->title ?? 'Tangazo' }}" class="w-full aspect-square object-cover">
+                </a>
+            @else
+                <img src="{{ $popupAdvertisement->image_url }}" alt="{{ $popupAdvertisement->title ?? 'Tangazo' }}" class="w-full aspect-square object-cover">
+            @endif
+            <div class="p-4">
+                @if($popupAdvertisement->title)
+                    <h3 class="font-bold text-gray-900 mb-1">{{ $popupAdvertisement->title }}</h3>
+                @endif
+                <p class="text-sm text-gray-600 whitespace-pre-line">{{ $popupAdvertisement->caption }}</p>
+                <div class="flex items-center justify-between mt-3">
+                    <span class="text-xs text-gray-400"><i class="fas fa-clock mr-1"></i>Inafunga baada ya sekunde <span id="ad-popup-countdown">20</span></span>
+                    <a href="{{ route('advertisements.index') }}" id="ad-popup-view-all" class="text-xs font-medium text-emerald-700 hover:underline">Ona habari zote</a>
+                </div>
+                <div class="h-1 bg-gray-100 rounded-full mt-2 overflow-hidden">
+                    <div id="ad-popup-progress" class="h-full bg-amber-500 rounded-full" style="width:100%; transition: width 1s linear;"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+    <script>
+    (function () {
+        var overlay = document.getElementById('ad-popup-overlay');
+        if (!overlay) return;
+        var remaining = 20;
+        var countdownEl = document.getElementById('ad-popup-countdown');
+        var progressEl = document.getElementById('ad-popup-progress');
+        var closed = false;
+
+        function markSeen() {
+            try {
+                fetch('{{ route('advertisements.seen', $popupAdvertisement->id) }}', {
+                    method: 'POST',
+                    keepalive: true,
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content
+                    },
+                    body: JSON.stringify({})
+                }).catch(function () {});
+            } catch (e) {}
+        }
+
+        function closeAd() {
+            if (closed) return;
+            closed = true;
+            clearInterval(timer);
+            overlay.style.display = 'none';
+            markSeen();
+        }
+
+        var timer = setInterval(function () {
+            remaining--;
+            if (countdownEl) countdownEl.textContent = Math.max(remaining, 0);
+            if (progressEl) progressEl.style.width = Math.max((remaining / 20) * 100, 0) + '%';
+            if (remaining <= 0) closeAd();
+        }, 1000);
+
+        document.getElementById('ad-popup-close').addEventListener('click', closeAd);
+        var viewAll = document.getElementById('ad-popup-view-all');
+        if (viewAll) viewAll.addEventListener('click', markSeen);
+        var imgLink = document.getElementById('ad-popup-image-link');
+        if (imgLink) imgLink.addEventListener('click', markSeen);
+        overlay.addEventListener('click', function (e) { if (e.target === overlay) closeAd(); });
+    })();
+    </script>
+    @endif
 
     @stack('scripts')
 </body>
