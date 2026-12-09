@@ -390,6 +390,7 @@ Route::middleware(['auth.any', 'branch.resolve'])->group(function () {
     Route::post('/branches/{branch}/switch', [BranchController::class, 'switchBranch'])->name('branches.switch.id');
     Route::put('/branches/{branch}', [BranchController::class, 'update'])->name('branches.update');
     Route::patch('/branches/{branch}', [BranchController::class, 'update']);
+    Route::post('/branches/{branch}/restore', [BranchController::class, 'restore'])->name('branches.restore');
     Route::post('/branches/{branch}/activate', [BranchController::class, 'activate'])->name('branches.activate');
     Route::post('/branches/{branch}/deactivate', [BranchController::class, 'deactivate'])->name('branches.deactivate');
     Route::delete('/branches/{branch}', [BranchController::class, 'destroy'])->name('branches.destroy');

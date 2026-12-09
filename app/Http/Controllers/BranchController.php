@@ -63,6 +63,18 @@ class BranchController extends Controller
             }
         }
 
+        $trashedBranches = collect();
+        if ($this->branches->isPrimaryBoss($actor)) {
+            try {
+                $trashedBranches = Branch::onlyTrashed()
+                    ->where('company_id', $actor->company_id)
+                    ->orderByDesc('deleted_at')
+                    ->get();
+            } catch (\Throwable $e) {
+                $trashedBranches = collect();
+            }
+        }
+
         return view('branches.index', [
             'branches'      => $branches,
             'counts'        => $counts,
@@ -70,6 +82,7 @@ class BranchController extends Controller
             'activeBranch'  => app(BranchContext::class)->branch(),
             'mergeOutgoing' => $mergeOutgoing,
             'mergeIncoming' => $mergeIncoming,
+            'trashedBranches' => $trashedBranches,
         ]);
     }
 
@@ -88,6 +101,12 @@ class BranchController extends Controller
     {
         $id = $branch instanceof Branch ? $branch->id : $branch;
         return $this->delegate($request, fn () => app(BranchesApiController::class)->destroy($request, $id));
+    }
+
+    public function restore(Request $request, $branch)
+    {
+        $id = $branch instanceof Branch ? $branch->id : $branch;
+        return $this->delegate($request, fn () => app(BranchesApiController::class)->restore($request, $id));
     }
 
     public function activate(Request $request, $branch)

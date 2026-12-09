@@ -9,6 +9,7 @@ use App\Services\BranchService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Schema;
 
 /**
@@ -79,7 +80,7 @@ class BranchesApiController extends Controller
         $data['is_default'] = false;
 
         if (!empty($data['code'])) {
-            $exists = Branch::where('company_id', $actor->company_id)
+            $exists = Branch::withTrashed()->where('company_id', $actor->company_id)
                 ->where('code', $data['code'])->exists();
             if ($exists) {
                 return $this->err('Code hii ya tawi tayari inatumika.', 422);
@@ -153,7 +154,7 @@ class BranchesApiController extends Controller
         }
 
         if (!empty($data['code']) && $data['code'] !== $branch->code) {
-            $exists = Branch::where('company_id', $actor->company_id)
+            $exists = Branch::withTrashed()->where('company_id', $actor->company_id)
                 ->where('code', $data['code'])
                 ->whereKeyNot($branch->id)
                 ->exists();
@@ -188,7 +189,8 @@ class BranchesApiController extends Controller
     }
 
     /* ─────────────────────────────────────────────────────
-     | DELETE /api/branches/{id}  (boss only, empty branches only)
+     | DELETE /api/branches/{id}  (boss only + password confirmation, empty branches only)
+     | Body: { password } — the boss must re-enter their account password.
      ───────────────────────────────────────────────────── */
     public function destroy(Request $request, $id)
     {
@@ -203,6 +205,15 @@ class BranchesApiController extends Controller
         $branch = Branch::where('company_id', $actor->company_id)->find($id);
         if (!$branch) {
             return $this->err('Tawi halipatikani.', 404);
+        }
+
+        // Password confirmation is mandatory before any deletion.
+        $password = (string) $request->input('password', '');
+        if ($password === '') {
+            return $this->err('Weka neno lako la siri kuthibitisha kufuta tawi.', 422);
+        }
+        if (!Hash::check($password, $actor->password ?? '')) {
+            return $this->err('Neno la siri si sahihi. Tawi halikufutwa.', 403);
         }
         if ($branch->is_default) {
             return $this->err('Tawi la msingi haliwezi kufutwa.', 422);
@@ -228,6 +239,73 @@ class BranchesApiController extends Controller
         return response()->json([
             'success' => true,
             'message' => 'Tawi limefutwa!',
+        ]);
+    }
+
+    /* ─────────────────────────────────────────────────────
+     | GET /api/branches/trashed  (primary boss only)
+     | Deleted branches that can still be retrieved (restored).
+     ───────────────────────────────────────────────────── */
+    public function trashed(Request $request)
+    {
+        $actor = $request->user();
+        if (!$actor?->company_id) {
+            return $this->err403();
+        }
+        if (!$this->branches->isPrimaryBoss($actor)) {
+            return $this->err('Ni boss mkuu pekee anayeweza kuona matawi yaliyofutwa.', 403);
+        }
+
+        $rows = Branch::onlyTrashed()
+            ->where('company_id', $actor->company_id)
+            ->orderByDesc('deleted_at')
+            ->get()
+            ->map(fn (Branch $b) => $b->toPayload([
+                'deleted_at' => $b->deleted_at?->toIso8601String(),
+            ]));
+
+        return response()->json(['success' => true, 'data' => $rows]);
+    }
+
+    /* ─────────────────────────────────────────────────────
+     | POST /api/branches/{id}/restore  (primary boss only)
+     | Retrieve a soft-deleted branch. The main (default) branch can
+     | never be deleted, so it never needs restoring.
+     ───────────────────────────────────────────────────── */
+    public function restore(Request $request, $id)
+    {
+        $actor = $request->user();
+        if (!$actor?->company_id) {
+            return $this->err403();
+        }
+        if (!$this->branches->isPrimaryBoss($actor)) {
+            return $this->err('Ni boss mkuu pekee anayeweza kurejesha tawi.', 403);
+        }
+
+        $branch = Branch::onlyTrashed()
+            ->where('company_id', $actor->company_id)
+            ->find($id);
+        if (!$branch) {
+            return $this->err('Tawi lililofutwa halipatikani.', 404);
+        }
+
+        // Code uniqueness still applies against active branches.
+        if (!empty($branch->code)) {
+            $collision = Branch::where('company_id', $actor->company_id)
+                ->where('code', $branch->code)
+                ->whereKeyNot($branch->id)
+                ->exists();
+            if ($collision) {
+                return $this->err('Code ya tawi hili sasa inatumika na tawi lingine. Badilisha code ya tawi jingine kwanza au futa tawi hili kabisa.', 422);
+            }
+        }
+
+        $branch->restore();
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Tawi limerejeshwa: ' . $branch->name,
+            'data'    => $branch->fresh()->toPayload(),
         ]);
     }
 

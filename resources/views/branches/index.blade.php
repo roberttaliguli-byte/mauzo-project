@@ -169,6 +169,35 @@
     </div>
 
     {{-- ============================================================
+         TAWI ZILIZOFUTWA (can be retrieved)
+    ============================================================ --}}
+    @if(isset($trashedBranches) && $trashedBranches->count())
+    <div class="bg-white rounded-xl border border-gray-200 p-4">
+        <h3 class="font-semibold text-gray-900 text-sm mb-1"><i class="fas fa-trash-restore text-emerald-700 mr-1"></i>Tawi Zilizofutwa</h3>
+        <p class="text-xs text-gray-500 mb-3">Matawi haya yalifutwa na yanaweza kurejeshwa. Tawi kuu (msingi) haliwezi kufutwa wala kuzimwa.</p>
+        <div class="space-y-2">
+            @foreach($trashedBranches as $trashed)
+            <div class="flex flex-wrap items-center gap-3 border border-gray-200 rounded-lg px-4 py-3">
+                <div class="flex-1 min-w-[180px]">
+                    <div class="text-sm font-medium text-gray-900">{{ $trashed->name }}</div>
+                    <div class="text-xs text-gray-400">
+                        @if($trashed->code) {{ $trashed->code }} · @endif
+                        Limefutwa {{ $trashed->deleted_at?->format('d/m/Y H:i') }}
+                    </div>
+                </div>
+                <form method="POST" action="{{ route('branches.restore', $trashed) }}">
+                    @csrf
+                    <button class="text-xs bg-emerald-700 hover:bg-emerald-800 text-white rounded px-3 py-1.5 font-medium">
+                        <i class="fas fa-trash-restore mr-1"></i>Rejesha Tawi
+                    </button>
+                </form>
+            </div>
+            @endforeach
+        </div>
+    </div>
+    @endif
+
+    {{-- ============================================================
          C. BRANCH LIST / ORODHA YA MATAWI
     ============================================================ --}}
     <div class="bg-white rounded-xl border border-gray-200 overflow-hidden">
@@ -280,8 +309,10 @@
                                         </button>
                                     </form>
                                     @unless($branch->is_default)
-                                    <form method="POST" action="{{ route('branches.destroy', $branch) }}" onsubmit="return confirm('Futa tawi hili?');">
+                                    <form method="POST" action="{{ route('branches.destroy', $branch) }}" onsubmit="return confirm('Futa tawi hili? Neno la siri linahitajika.');">
                                         @csrf @method('DELETE')
+                                        <input type="password" name="password" required placeholder="Neno la siri" autocomplete="current-password"
+                                               class="w-28 rounded-md border-gray-300 text-[11px] shadow-sm focus:border-red-400 focus:ring-red-400 px-2 py-1.5">
                                         <button class="inline-flex items-center gap-1.5 text-[11px] bg-red-50 text-red-800 border border-red-200 hover:bg-red-100 rounded-md px-2.5 py-1.5 font-semibold transition-colors whitespace-nowrap">
                                             <i class="fas fa-trash text-[9px]"></i>
                                             <span>Futa</span>
@@ -395,8 +426,10 @@
                             </button>
                         </form>
                         @unless($branch->is_default)
-                        <form method="POST" action="{{ route('branches.destroy', $branch) }}" onsubmit="return confirm('Futa tawi hili?');">
+                        <form method="POST" action="{{ route('branches.destroy', $branch) }}" onsubmit="return confirm('Futa tawi hili? Neno la siri linahitajika.');">
                             @csrf @method('DELETE')
+                            <input type="password" name="password" required placeholder="Neno la siri" autocomplete="current-password"
+                                   class="w-28 rounded-md border-gray-300 text-[11px] shadow-sm focus:border-red-400 focus:ring-red-400 px-2 py-1.5">
                             <button class="inline-flex items-center gap-1.5 text-[11px] bg-red-50 text-red-800 border border-red-200 hover:bg-red-100 rounded-md px-2.5 py-1.5 font-semibold transition-colors">
                                 <i class="fas fa-trash text-[9px]"></i>
                                 <span>Futa</span>

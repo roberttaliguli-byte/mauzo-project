@@ -78,6 +78,7 @@ class BranchMergeTest extends TestCase
         // Real migrations: multi-branch, then merge schema.
         (require database_path('migrations/2026_12_09_000001_create_branches_and_add_branch_id.php'))->up();
         (require database_path('migrations/2026_12_09_000002_create_merge_requests_and_branch_user.php'))->up();
+        (require database_path('migrations/2026_12_09_000005_add_deleted_at_to_branches_table.php'))->up();
 
         $this->mainToken = $this->mainBoss->createToken('test')->plainTextToken;
         $this->secondaryToken = $this->secondaryBoss->createToken('test')->plainTextToken;

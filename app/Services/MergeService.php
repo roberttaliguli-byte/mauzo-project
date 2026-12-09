@@ -344,7 +344,7 @@ class MergeService
         //    Branch codes are unique per company: a converted branch whose
         //    code (e.g. every company's default "MAIN") collides in the main
         //    company gets a disambiguated code ("MAIN-2").
-        $takenCodes = Branch::where('company_id', $mainId)->pluck('code')
+        $takenCodes = Branch::withTrashed()->where('company_id', $mainId)->pluck('code')
             ->filter()->map(fn ($c) => strtoupper((string) $c))->all();
         foreach ($branchRows as $branch) {
             $code = $branch->code;

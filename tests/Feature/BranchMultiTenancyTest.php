@@ -79,6 +79,7 @@ class BranchMultiTenancyTest extends TestCase
         // Run the real migration.
         $this->migration = require database_path('migrations/2026_12_09_000001_create_branches_and_add_branch_id.php');
         $this->migration->up();
+        (require database_path('migrations/2026_12_09_000005_add_deleted_at_to_branches_table.php'))->up();
 
         $this->defaultBranch = Branch::where('company_id', $this->company->id)->firstOrFail();
         $this->bossToken = $this->boss->createToken('test')->plainTextToken;
@@ -354,6 +355,88 @@ class BranchMultiTenancyTest extends TestCase
         $this->withBranch($this->bossToken, $this->defaultBranch->id)
             ->deleteJson('/api/branches/' . $branchB->id)
             ->assertStatus(422);
+    }
+
+    public function test_branch_delete_requires_correct_password(): void
+    {
+        $branchB = $this->createBranchB(); // empty branch
+
+        // No password: refused, branch untouched.
+        $this->withBranch($this->bossToken, $this->defaultBranch->id)
+            ->deleteJson('/api/branches/' . $branchB->id)
+            ->assertStatus(422);
+        $this->assertDatabaseHas('branches', ['id' => $branchB->id]);
+
+        // Wrong password: refused.
+        $this->withBranch($this->bossToken, $this->defaultBranch->id)
+            ->deleteJson('/api/branches/' . $branchB->id, ['password' => 'wrong-password'])
+            ->assertStatus(403);
+        $this->assertDatabaseHas('branches', ['id' => $branchB->id]);
+
+        // Correct password (boss password is "secret" in fixtures): deleted
+        // (soft-deleted — it can still be retrieved).
+        $this->withBranch($this->bossToken, $this->defaultBranch->id)
+            ->deleteJson('/api/branches/' . $branchB->id, ['password' => 'secret'])
+            ->assertOk();
+        $this->assertSoftDeleted('branches', ['id' => $branchB->id]);
+    }
+
+    public function test_deleted_branch_can_be_retrieved_and_main_branch_is_protected(): void
+    {
+        $branchB = $this->createBranchB();
+        $this->createProduct($this->bossToken, $branchB->id, 'Sabuni B', 3);
+
+        // Main (default) branch cannot be turned off, deactivated or deleted —
+        // even with the correct password.
+        $this->withBranch($this->bossToken, $this->defaultBranch->id)
+            ->putJson('/api/branches/' . $this->defaultBranch->id, ['name' => 'Main', 'is_active' => false])
+            ->assertStatus(422);
+        $this->withBranch($this->bossToken, $this->defaultBranch->id)
+            ->postJson('/api/branches/' . $this->defaultBranch->id . '/deactivate')
+            ->assertStatus(422);
+        $this->withBranch($this->bossToken, $this->defaultBranch->id)
+            ->deleteJson('/api/branches/' . $this->defaultBranch->id, ['password' => 'secret'])
+            ->assertStatus(422);
+        $this->assertTrue((bool) $this->defaultBranch->fresh()->is_active);
+        $this->assertNotSoftDeleted('branches', ['id' => $this->defaultBranch->id]);
+
+        // Product-bearing branch B cannot be deleted even with password...
+        $this->withBranch($this->bossToken, $this->defaultBranch->id)
+            ->deleteJson('/api/branches/' . $branchB->id, ['password' => 'secret'])
+            ->assertStatus(422);
+
+        // ...so use an empty branch for the delete/restore cycle.
+        $res = $this->withBranch($this->bossToken, $this->defaultBranch->id)
+            ->postJson('/api/branches', ['name' => 'Tawi la Muda', 'code' => 'TMP']);
+        $res->assertCreated();
+        $tmpId = (int) $res->json('data.id');
+
+        $this->withBranch($this->bossToken, $this->defaultBranch->id)
+            ->deleteJson('/api/branches/' . $tmpId, ['password' => 'secret'])
+            ->assertOk();
+        $this->assertSoftDeleted('branches', ['id' => $tmpId]);
+
+        // Gone from the active list, visible in the trashed list.
+        $list = $this->withBranch($this->bossToken, $this->defaultBranch->id)->getJson('/api/branches')->assertOk();
+        $this->assertNotContains('Tawi la Muda', collect($list->json('data'))->pluck('name')->all());
+        $trashed = $this->withBranch($this->bossToken, $this->defaultBranch->id)->getJson('/api/branches/trashed')->assertOk();
+        $this->assertContains('Tawi la Muda', collect($trashed->json('data'))->pluck('name')->all());
+
+        // Employees cannot restore; the boss can.
+        $this->withBranch($this->employeeToken, $this->defaultBranch->id)
+            ->postJson('/api/branches/' . $tmpId . '/restore')
+            ->assertStatus(403);
+
+        $this->withBranch($this->bossToken, $this->defaultBranch->id)
+            ->postJson('/api/branches/' . $tmpId . '/restore')
+            ->assertOk()
+            ->assertJsonPath('data.name', 'Tawi la Muda');
+        $this->assertNotSoftDeleted('branches', ['id' => $tmpId]);
+
+        // Restoring a branch that is not deleted is a conflict.
+        $this->withBranch($this->bossToken, $this->defaultBranch->id)
+            ->postJson('/api/branches/' . $tmpId . '/restore')
+            ->assertStatus(404);
     }
 
     public function test_web_switch_sets_session_branch(): void

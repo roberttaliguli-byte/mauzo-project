@@ -83,6 +83,7 @@ Route::middleware(['auth:sanctum', 'branch.resolve'])->group(function () {
         Route::post('/merge-requests/{id}/confirm', [BranchesApiController::class, 'confirmMergeRequest'])->whereNumber('id');
 
         Route::get('/',                  [BranchesApiController::class, 'index']);
+        Route::get('/trashed',           [BranchesApiController::class, 'trashed']);
         Route::post('/',                 [BranchesApiController::class, 'store']);
         Route::get('/combined',          [BranchesApiController::class, 'combined']);
         Route::get('/comparison',        [BranchesApiController::class, 'comparison']);
@@ -92,6 +93,7 @@ Route::middleware(['auth:sanctum', 'branch.resolve'])->group(function () {
         Route::put('/{id}',              [BranchesApiController::class, 'update'])->whereNumber('id');
         Route::patch('/{id}',            [BranchesApiController::class, 'update'])->whereNumber('id');
         Route::delete('/{id}',           [BranchesApiController::class, 'destroy'])->whereNumber('id');
+        Route::post('/{id}/restore',     [BranchesApiController::class, 'restore'])->whereNumber('id');
         Route::post('/{id}/activate',    [BranchesApiController::class, 'activate'])->whereNumber('id');
         Route::post('/{id}/deactivate',  [BranchesApiController::class, 'deactivate'])->whereNumber('id');
     });
