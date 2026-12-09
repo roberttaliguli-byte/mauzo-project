@@ -101,7 +101,7 @@
 <nav id="navbar" class="sticky top-0 z-50 w-full glass-nav navbar-transition">
   <div class="max-w-7xl mx-auto px-6 md:px-10 py-4 flex justify-between items-center">
     <div class="flex items-center gap-3">
-      <img src="{{ asset('logo11.png') }}" alt="MauzoSheetAI Logo" class="h-12 w-auto logo-img" onerror="this.onerror=null; this.src='https://placehold.co/200x60/d97706/white?text=MauzoSheetAI';">
+      <img src="{{ asset('logo11.png') . '?v=' . @filemtime(public_path('logo11.png')) }}" alt="MauzoSheetAI Logo" class="h-12 w-auto logo-img" onerror="this.onerror=null; this.src='https://placehold.co/200x60/d97706/white?text=MauzoSheetAI';">
       <span class="font-extrabold text-2xl tracking-tight bg-gradient-to-r from-amber-700 to-emerald-800 bg-clip-text text-transparent">MauzoSheet<span class="text-gray-800">AI</span></span>
     </div>
     <div class="hidden md:flex items-center gap-7">
@@ -303,7 +303,7 @@
   <footer class="bg-gray-900 text-gray-400 pt-14 pb-8">
     <div class="max-w-7xl mx-auto px-6 grid md:grid-cols-4 gap-10">
       <div>
-        <img src="{{ asset('logo11.png') }}" alt="MauzoSheetAI Logo" class="h-12 w-auto mb-3 logo-img" onerror="this.onerror=null; this.src='https://placehold.co/200x60/d97706/white?text=MauzoSheetAI';">
+        <img src="{{ asset('logo11.png') . '?v=' . @filemtime(public_path('logo11.png')) }}" alt="MauzoSheetAI Logo" class="h-12 w-auto mb-3 logo-img" onerror="this.onerror=null; this.src='https://placehold.co/200x60/d97706/white?text=MauzoSheetAI';">
         <p class="text-sm mt-3">MauzoSheetAI — Mfumo wa kisasa wa POS na usimamizi wa biashara Tanzania.</p>
         <div class="flex gap-5 mt-4 text-xl">
           <a href="https://www.instagram.com/firefox_designer" target="_blank" rel="noopener" class="hover:text-amber-400 transition social-icon-only" aria-label="Instagram"><i class="fab fa-instagram"></i></a>

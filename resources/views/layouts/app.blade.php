@@ -621,7 +621,7 @@
         <div class="sidebar-header">
             <div class="logo-container flex-1 min-w-0">
                 @php
-                    $sidebarLogo = ($currentCompany && $currentCompany->logo_url) ? $currentCompany->logo_url : asset('logo11.png');
+                    $sidebarLogo = ($currentCompany && $currentCompany->logo_url) ? $currentCompany->logo_url : asset('logo11.png') . '?v=' . @filemtime(public_path('logo11.png'));
                     $sidebarInitial = strtoupper(substr($companyName ?? 'M', 0, 1));
                 @endphp
                 <div class="relative shrink-0">

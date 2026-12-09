@@ -417,7 +417,7 @@
       <div class="flex items-center justify-between">
         <div class="flex items-center gap-3 min-w-0">
           <img
-            src="{{ asset('logo11.png') }}"
+            src="{{ asset('logo11.png') . '?v=' . @filemtime(public_path('logo11.png')) }}"
             alt="Mauzo Logo"
             class="logo"
             style="box-shadow:none;"

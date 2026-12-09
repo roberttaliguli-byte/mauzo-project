@@ -532,7 +532,7 @@
   <!-- Loading Screen -->
   <div id="loadingScreen">
     <div class="loading-mark">
-      <img src="{{ asset('logo11.png') }}" alt="MauzoSheetAI" onerror="this.src='https://placehold.co/40x40/d97706/white?text=M'">
+      <img src="{{ asset('logo11.png') . '?v=' . @filemtime(public_path('logo11.png')) }}" alt="MauzoSheetAI" onerror="this.src='https://placehold.co/40x40/d97706/white?text=M'">
     </div>
   </div>
 
@@ -540,7 +540,7 @@
   <div>
     <!-- Brand -->
     <div class="brand">
-      <img src="{{ asset('logo11.png') }}" alt="MauzoSheetAI" onerror="this.src='https://placehold.co/48x48/d97706/white?text=M'">
+      <img src="{{ asset('logo11.png') . '?v=' . @filemtime(public_path('logo11.png')) }}" alt="MauzoSheetAI" onerror="this.src='https://placehold.co/48x48/d97706/white?text=M'">
       <span class="brand-name">MauzoSheetAI</span>
     </div>
 
