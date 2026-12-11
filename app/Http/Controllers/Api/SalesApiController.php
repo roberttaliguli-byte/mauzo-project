@@ -14,6 +14,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -348,6 +349,7 @@ class SalesApiController extends Controller
         $saleDate = $this->saleDate($request);
         $actor = $this->actorColumns($request);
 
+        try {
         return DB::transaction(function () use (
             $request,
             $companyId,
@@ -401,6 +403,16 @@ class SalesApiController extends Controller
                 ),
             ]);
         });
+        } catch (\Throwable $e) {
+            Log::error('Cash sale failed', [
+                'company_id' => $companyId,
+                'bidhaa_id' => $bidhaa->id,
+                'trace' => $e->getTraceAsString(),
+                'error' => $e->getMessage(),
+            ]);
+            $reason = Str::limit(trim(preg_replace('/\s+/', ' ', $e->getMessage())), 160);
+            return $this->jsonError('Imeshindikana kuhifadhi mauzo: ' . $reason, 500);
+        }
     }
 
     /* ─────────────────────────────────────────────────────
@@ -414,6 +426,11 @@ class SalesApiController extends Controller
             return $this->noCompanyResponse();
         }
 
+        $request->merge([
+            'jina_mkopaji' => trim((string) $request->input('jina_mkopaji', '')),
+            'simu'         => trim((string) $request->input('simu', '')),
+        ]);
+
         $data = $request->validate([
             'bidhaa_id'     => 'required|integer|exists:bidhaas,id',
             'idadi'         => 'required|numeric|min:0.01',
@@ -422,7 +439,7 @@ class SalesApiController extends Controller
             'punguzo_aina'  => 'nullable|in:bidhaa,jumla',
             'jumla'         => 'nullable|numeric',
             'jina_mkopaji'  => 'required|string|max:255',
-            'simu'          => 'required|string|max:20',
+            'simu'          => 'required|string|max:50',
             'tarehe_malipo' => 'nullable|date',
             'mteja_id'      => 'nullable|integer|exists:mtejas,id',
             'bei_type'      => 'nullable|in:rejareja,jumla',
@@ -527,9 +544,13 @@ class SalesApiController extends Controller
             Log::error('Kopesha sale failed', [
                 'company_id' => $companyId,
                 'bidhaa_id' => $bidhaa->id,
+                'trace' => $e->getTraceAsString(),
                 'error' => $e->getMessage(),
             ]);
-            return $this->jsonError('Imeshindikana kuhifadhi deni. Tafadhali jaribu tena.', 500);
+            // Surface the short reason so the shop owner can report/fix it
+            // (full trace stays in the log — never sent to the client).
+            $reason = Str::limit(trim(preg_replace('/\s+/', ' ', $e->getMessage())), 160);
+            return $this->jsonError('Imeshindikana kuhifadhi deni: ' . $reason, 500);
         }
     }
 
