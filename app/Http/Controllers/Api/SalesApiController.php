@@ -12,6 +12,8 @@ use App\Models\Wafanyakazi;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -456,35 +458,39 @@ class SalesApiController extends Controller
             : now()->addDays(7)->toDateString();
         $actor = $this->actorColumns($request);
 
-        return DB::transaction(function () use (
-            $companyId,
-            $bidhaa,
-            $data,
-            $pricing,
-            $saleDate,
-            $dueDate,
-            $actor
-        ) {
+        try {
+            return DB::transaction(function () use (
+                $companyId,
+                $bidhaa,
+                $data,
+                $pricing,
+                $saleDate,
+                $dueDate,
+                $actor
+            ) {
             $bidhaa->decrement('idadi', $pricing['quantity']);
 
             $mtejaId = $data['mteja_id'] ?? null;
             if (!$mtejaId) {
                 // Match the web `firstOrCreate` lookup so the same customer
                 // record is reused between the website and the mobile app.
-                $mteja = Mteja::firstOrCreate(
-                    [
-                        'company_id' => $companyId,
-                        'branch_id'  => $bidhaa->branch_id,
-                        'jina'       => $data['jina_mkopaji'],
-                        'simu'       => $data['simu'],
-                    ]
-                );
+                // branch_id is only included when the column exists: the
+                // BelongsToBranch creating hook stamps it otherwise, and an
+                // explicit unknown column would 500 the whole sale.
+                $lookup = [
+                    'company_id' => $companyId,
+                    'jina'       => $data['jina_mkopaji'],
+                    'simu'       => $data['simu'],
+                ];
+                if (Schema::hasColumn('mtejas', 'branch_id')) {
+                    $lookup['branch_id'] = $bidhaa->branch_id;
+                }
+                $mteja = Mteja::firstOrCreate($lookup);
                 $mtejaId = $mteja->id;
             }
 
-            $deni = Madeni::create([
+            $deniData = [
                 'company_id'    => $companyId,
-                'branch_id'     => $bidhaa->branch_id,
                 'bidhaa_id'     => $bidhaa->id,
                 'mteja_id'      => $mtejaId,
                 'idadi'         => $pricing['quantity'],
@@ -498,7 +504,11 @@ class SalesApiController extends Controller
                 'tarehe_malipo' => $dueDate,
                 'user_id'       => $actor['user_id'],
                 'mfanyakazi_id' => $actor['mfanyakazi_id'],
-            ]);
+            ];
+            if (Schema::hasColumn('madenis', 'branch_id')) {
+                $deniData['branch_id'] = $bidhaa->branch_id;
+            }
+            $deni = Madeni::create($deniData);
 
             if (!$saleDate->isSameSecond(now())) {
                 $deni->created_at = $saleDate;
@@ -512,7 +522,15 @@ class SalesApiController extends Controller
                 'notification' => 'Deni limefanikiwa!',
                 'data'       => $deni,
             ]);
-        });
+            });
+        } catch (\Throwable $e) {
+            Log::error('Kopesha sale failed', [
+                'company_id' => $companyId,
+                'bidhaa_id' => $bidhaa->id,
+                'error' => $e->getMessage(),
+            ]);
+            return $this->jsonError('Imeshindikana kuhifadhi deni. Tafadhali jaribu tena.', 500);
+        }
     }
 
     private function pricedSale(Bidhaa $bidhaa, array $data): array

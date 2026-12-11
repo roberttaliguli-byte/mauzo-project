@@ -835,6 +835,98 @@ class BranchMultiTenancyTest extends TestCase
      * Full production columns for uzalishajis / stock-take tables
      * (+ branch_id), used by the mobile API module tests below.
      */
+private function kopeshaPayload(int $productId, array $extra = []): array
+    {
+        return array_merge([
+            'bidhaa_id' => $productId,
+            'idadi' => 1.0,
+            'bei' => 1500,
+            'bei_type' => 'rejareja',
+            'punguzo' => 0,
+            'punguzo_aina' => 'bidhaa',
+            'jumla' => 1500,
+            'jina_mkopaji' => 'Mkopaji Mpya',
+            'simu' => '0712345678',
+            'tarehe_malipo' => '2026-12-18',
+        ], $extra);
+    }
+
+    public function test_kopesha_new_borrower(): void
+    {
+        $productId = $this->createProduct($this->bossToken, $this->defaultBranch->id, 'Dawa K1', 10);
+        $res = $this->withBranch($this->bossToken, $this->defaultBranch->id)->postJson('/api/mauzo/kopesha', $this->kopeshaPayload($productId));
+        $res->assertOk()->assertJsonPath('success', true);
+        $this->assertSame(1, (int) DB::table('madenis')->where('bidhaa_id', $productId)->count());
+        $this->assertEqualsWithDelta(9, (float) DB::table('bidhaas')->where('id', $productId)->value('idadi'), 0.001);
+    }
+
+    public function test_kopesha_existing_customer(): void
+    {
+        $productId = $this->createProduct($this->bossToken, $this->defaultBranch->id, 'Dawa K2', 10);
+        $cust = $this->withBranch($this->bossToken, $this->defaultBranch->id)->postJson('/api/wateja', [
+            'jina' => 'Mteja Aliyeopo', 'simu' => '0712987654',
+        ]);
+        $cust->assertCreated();
+        $customerId = (int) $cust->json('data.id');
+
+        $res = $this->withBranch($this->bossToken, $this->defaultBranch->id)->postJson('/api/mauzo/kopesha', $this->kopeshaPayload($productId, [
+            'jina_mkopaji' => 'Mteja Aliyeopo',
+            'simu' => '0712987654',
+            'mteja_id' => $customerId,
+        ]));
+        $res->assertOk()->assertJsonPath('success', true);
+    }
+
+    public function test_kopesha_as_employee(): void
+    {
+        $productId = $this->createProduct($this->bossToken, $this->defaultBranch->id, 'Dawa K4', 10);
+        $res = $this->withBranch($this->employeeToken, $this->defaultBranch->id)
+            ->postJson('/api/mauzo/kopesha', $this->kopeshaPayload($productId));
+        $res->assertOk()->assertJsonPath('success', true);
+    }
+
+    public function test_kopesha_combined_mode_blocked(): void
+    {
+        $productId = $this->createProduct($this->bossToken, $this->defaultBranch->id, 'Dawa K5', 10);
+        $res = $this->withBranch($this->bossToken, 'all')
+            ->postJson('/api/mauzo/kopesha', $this->kopeshaPayload($productId));
+        // Combined mode is read-only: expect a clean 403, not a 500.
+        $this->assertContains($res->status(), [403, 422]);
+    }
+
+    public function test_kopesha_backdated(): void
+    {
+        $productId = $this->createProduct($this->bossToken, $this->defaultBranch->id, 'Dawa K3', 10);
+        $res = $this->withBranch($this->bossToken, $this->defaultBranch->id)->postJson('/api/mauzo/kopesha', $this->kopeshaPayload($productId, [
+            'is_backdate' => 1,
+            'backdate' => '2026-12-01',
+        ]));
+        $res->assertOk()->assertJsonPath('success', true);
+    }
+
+    public function test_kopesha_works_without_madenis_branch_column(): void
+    {
+        // Schema-drift safety: if a deployment lacks madenis.branch_id,
+        // kopesha must still succeed (trait stamps what it can).
+        if (\Illuminate\Support\Facades\Schema::hasColumn('madenis', 'branch_id')) {
+            try {
+                \Illuminate\Support\Facades\Schema::table('madenis', function (Blueprint $t) {
+                    $t->dropIndex('madenis_branch_id_index');
+                });
+            } catch (\Throwable $e) {
+            }
+            \Illuminate\Support\Facades\Schema::table('madenis', function (Blueprint $t) {
+                $t->dropColumn('branch_id');
+            });
+        }
+        $productId = $this->createProduct($this->bossToken, $this->defaultBranch->id, 'Dawa K6', 10);
+        $this->withBranch($this->bossToken, $this->defaultBranch->id)
+            ->postJson('/api/mauzo/kopesha', $this->kopeshaPayload($productId))
+            ->assertOk()
+            ->assertJsonPath('success', true);
+        $this->assertSame(1, (int) DB::table('madenis')->where('bidhaa_id', $productId)->count());
+    }
+
     private function createMobileModuleTables(): void
     {
         // The base fixtures only stub uzalishajis/stock tables; recreate
