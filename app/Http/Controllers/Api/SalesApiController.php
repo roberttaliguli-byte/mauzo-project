@@ -107,6 +107,16 @@ class SalesApiController extends Controller
             ->selectRaw('COUNT(*) as count, COALESCE(SUM(jumla), 0) as total')
             ->first();
 
+        $todayProfit = null;
+        if ($canSeeProfit) {
+            $profitRow = Mauzo::where('mauzos.company_id', $companyId)
+                ->whereBetween('mauzos.created_at', [$todayStart, $todayEnd])
+                ->join('bidhaas', 'bidhaas.id', '=', 'mauzos.bidhaa_id')
+                ->selectRaw("COALESCE(SUM((mauzos.bei - bidhaas.bei_nunua) * mauzos.idadi - CASE WHEN mauzos.punguzo_aina = 'bidhaa' THEN mauzos.punguzo * mauzos.idadi ELSE mauzos.punguzo END), 0) as profit")
+                ->first();
+            $todayProfit = round((float) ($profitRow->profit ?? 0), 2);
+        }
+
         return response()->json([
             'success' => true,
             'data'    => collect($paginator->items())
@@ -114,6 +124,7 @@ class SalesApiController extends Controller
                 ->values(),
             'summary' => [
                 'today_total'      => round((float) ($todayAgg->total ?? 0), 2),
+                'today_profit'     => $todayProfit,
                 'today_count'      => (int) ($todayAgg->count ?? 0),
                 'filtered_total'   => round((float) ($filtered->total ?? 0), 2),
                 'filtered_count'   => (int) ($filtered->count ?? 0),
@@ -525,6 +536,13 @@ class SalesApiController extends Controller
             if (Schema::hasColumn('madenis', 'branch_id')) {
                 $deniData['branch_id'] = $bidhaa->branch_id;
             }
+            // Production madenis may lack user_id/mfanyakazi_id (the web
+            // POS kopesha path never writes them). Only write columns
+            // that actually exist so the sale cannot 500 on schema drift.
+            $deniData = array_intersect_key(
+                $deniData,
+                array_flip(Schema::getColumnListing('madenis'))
+            );
             $deni = Madeni::create($deniData);
 
             if (!$saleDate->isSameSecond(now())) {

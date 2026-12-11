@@ -960,6 +960,47 @@ private function kopeshaPayload(int $productId, array $extra = []): array
         $this->assertGreaterThan(0, (float) $purchases->json('data.totalCost'));
     }
 
+    public function test_kopesha_without_actor_columns_on_madenis(): void
+    {
+        // Production madenis predates user_id/mfanyakazi_id (the web POS
+        // kopesha path never writes them). Simulate that schema: drop
+        // both columns, then a credit sale must still succeed.
+        foreach (['user_id', 'mfanyakazi_id'] as $col) {
+            if (Schema::hasColumn('madenis', $col)) {
+                Schema::table('madenis', function (Blueprint $t) use ($col) {
+                    $t->dropColumn($col);
+                });
+            }
+        }
+        $productId = $this->createProduct($this->bossToken, $this->defaultBranch->id, 'Dawa K7', 10);
+        $this->withBranch($this->bossToken, $this->defaultBranch->id)
+            ->postJson('/api/mauzo/kopesha', $this->kopeshaPayload($productId))
+            ->assertOk()
+            ->assertJsonPath('success', true);
+        $this->assertSame(1, (int) DB::table('madenis')->where('bidhaa_id', $productId)->count());
+    }
+
+    public function test_sales_summary_includes_today_profit_for_boss_only(): void
+    {
+        $productId = $this->createProduct($this->bossToken, $this->defaultBranch->id, 'Dawa Faida', 10);
+        $this->withBranch($this->bossToken, $this->defaultBranch->id)
+            ->postJson('/api/mauzo', [
+                'bidhaa_id' => $productId, 'idadi' => 2, 'bei' => 1500,
+                'jumla' => 3000, 'lipa_kwa' => 'cash',
+            ])->assertOk();
+
+        $boss = $this->withBranch($this->bossToken, $this->defaultBranch->id)
+            ->getJson('/api/mauzo?range=today');
+        $boss->assertOk();
+        // 1000 from this sale + 1000 from the seeded legacy sale (also today).
+        $this->assertEqualsWithDelta(2000, (float) $boss->json('summary.today_profit'), 0.001);
+
+        $employee = $this->withBranch($this->employeeToken, $this->defaultBranch->id)
+            ->getJson('/api/mauzo?range=today');
+        $employee->assertOk();
+        $this->assertNull($employee->json('summary.today_profit'));
+    }
+
     private function createMobileModuleTables(): void
     {
         // The base fixtures only stub uzalishajis/stock tables; recreate
