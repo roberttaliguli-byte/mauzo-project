@@ -18,6 +18,21 @@ class StockTakeController extends Controller
     /** Boss (web) or employee with uwezo = mkubwa (same rule as BidhaaController::canEditDelete) */
     private function actor(): array
     {
+        if (request()->is('api/*')) {
+            $u = request()->user();
+            abort_unless($u && $u->company_id, 403, 'Please login');
+            $role = strtolower((string) ($u->role ?? ''));
+            $isBoss = in_array($role, ['boss', 'admin'], true);
+            if (!$isBoss) {
+                abort_unless(isset($u->uwezo) && strtolower(trim((string) $u->uwezo)) === 'mkubwa', 403, 'You do not have permission for stock taking.');
+            }
+            return [
+                'user' => $u, 'guard' => 'api', 'id' => $u->id, 'company_id' => $u->company_id,
+                'name' => $u->name ?? $u->jina ?? $u->username ?? $u->email ?? 'User',
+                'is_boss' => $isBoss,
+            ];
+        }
+
         $guard = 'web';
         $u = Auth::guard('web')->user();
         if (!$u) { $guard = 'mfanyakazi'; $u = Auth::guard('mfanyakazi')->user(); }
@@ -55,6 +70,24 @@ class StockTakeController extends Controller
         // Count every product of the company: the stock taking must list ALL bidhaa.
         $productCount = Bidhaa::where('company_id', $a['company_id'])->count();
 
+        if (request()->is('api/*')) {
+            $openData = null;
+            if ($open) {
+                $this->svc->syncProducts($open);
+                $this->svc->refreshSystemQuantities($open);
+                $openData = array_merge($open->toArray(), [
+                    'counts' => $this->svc->counts($open),
+                    'summary' => $this->svc->summary($open),
+                ]);
+            }
+            return response()->json([
+                'success' => true,
+                'open' => $openData,
+                'history' => $history,
+                'productCount' => $productCount,
+            ]);
+        }
+
         return view('stock-take.index', [
             'open' => $open, 'openCounts' => $open ? $this->svc->counts($open) : null,
             'history' => $history, 'productCount' => $productCount, 'isBoss' => $a['is_boss'],
@@ -66,6 +99,14 @@ class StockTakeController extends Controller
     {
         $a = $this->actor();
         $request->validate(['title' => 'nullable|string|max:120', 'notes' => 'nullable|string|max:1000']);
+
+        if (request()->is('api/*')) {
+            if ($open = $this->svc->openTake($a['company_id'])) {
+                return response()->json(['success' => false, 'message' => 'A stock taking is already in progress. Finish or cancel it first.', 'data' => $open], 422);
+            }
+            $take = $this->svc->start($a, $request->title, $request->notes);
+            return response()->json(['success' => true, 'message' => 'Stock taking started. All products were loaded.', 'data' => $take], 201);
+        }
 
         if ($open = $this->svc->openTake($a['company_id'])) {
             return redirect()->route('stocktake.show', $open->id)->with('error', 'A stock taking is already in progress. Finish or cancel it first.');
@@ -82,6 +123,16 @@ class StockTakeController extends Controller
         if ($take->isOpen()) {
             $this->svc->syncProducts($take);
             $this->svc->refreshSystemQuantities($take);
+        }
+
+        if (request()->is('api/*')) {
+            return response()->json([
+                'success' => true,
+                'data' => $take,
+                'counts' => $this->svc->counts($take),
+                'summary' => $this->svc->summary($take),
+                'readonly' => !$take->isOpen(),
+            ]);
         }
 
         return view('stock-take.show', [

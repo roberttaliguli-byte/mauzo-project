@@ -14,8 +14,38 @@ use Illuminate\Validation\Rule;
 
 class UzalishajiController extends Controller
 {
+    /**
+     * Production is boss-only on the web (auth guard). Mirror that for the
+     * mobile API: only boss/admin token users may use it.
+     */
+    private function apiForbidden(Request $request)
+    {
+        if (!$request->is('api/*')) return null;
+        $role = strtolower((string) ($request->user()->role ?? ''));
+        if (in_array($role, ['boss', 'admin'], true)) return null;
+        return response()->json([
+            'success' => false,
+            'message' => 'Uzalishaji unaruhusiwa kwa boss pekee.',
+        ], 403);
+    }
+
+    /**
+     * Single production run with relations (API show/summary payload).
+     */
+    public function show(Request $request, $id)
+    {
+        if ($f = $this->apiForbidden($request)) return $f;
+        $companyId = $this->getCompanyId();
+        $uzalishaji = Uzalishaji::where('company_id', $companyId)->with(['bidhaa', 'gharama'])->find($id);
+        if (!$uzalishaji) {
+            return response()->json(['success' => false, 'message' => 'Uzalishaji haipatikani.'], 404);
+        }
+        return response()->json(['success' => true, 'data' => $uzalishaji]);
+    }
+
     public function index(Request $request)
     {
+        if ($f = $this->apiForbidden($request)) return $f;
         $companyId = $this->getCompanyId();
         
         $query = Uzalishaji::where('company_id', $companyId);
@@ -38,7 +68,8 @@ class UzalishajiController extends Controller
 
         $uzalishaji = $query->with(['bidhaa', 'gharama'])
                            ->orderBy('created_at', 'desc')
-                           ->paginate(20);
+                           ->orderBy('id', 'desc')
+                           ->paginate(min(100, max(1, (int) $request->input('per_page', 20))));
 
         $statistics = [
             'total' => Uzalishaji::where('company_id', $companyId)->count(),
@@ -49,11 +80,27 @@ class UzalishajiController extends Controller
 
         $categories = UzalishajiGharama::getCategories();
 
+        if ($request->is('api/*')) {
+            return response()->json([
+                'success' => true,
+                'data' => $uzalishaji->items(),
+                'meta' => [
+                    'current_page' => $uzalishaji->currentPage(),
+                    'last_page' => $uzalishaji->lastPage(),
+                    'per_page' => $uzalishaji->perPage(),
+                    'total' => $uzalishaji->total(),
+                ],
+                'statistics' => $statistics,
+                'categories' => $categories,
+            ]);
+        }
+
         return view('uzalishaji.index', compact('uzalishaji', 'statistics', 'categories'));
     }
 
     public function store(Request $request)
     {
+        if ($f = $this->apiForbidden($request)) return $f;
         $validator = Validator::make($request->all(), [
             'tarehe' => 'required|date',
             'jina' => 'required|string|max:255',
@@ -128,6 +175,7 @@ class UzalishajiController extends Controller
 
     public function update(Request $request, $id)
     {
+        if ($f = $this->apiForbidden($request)) return $f;
         $companyId = $this->getCompanyId();
         $uzalishaji = Uzalishaji::where('company_id', $companyId)->findOrFail($id);
 
@@ -210,6 +258,7 @@ class UzalishajiController extends Controller
 
     public function complete(Request $request, $id)
     {
+        if ($f = $this->apiForbidden($request)) return $f;
         $companyId = $this->getCompanyId();
         $uzalishaji = Uzalishaji::where('company_id', $companyId)->findOrFail($id);
 
@@ -287,8 +336,9 @@ class UzalishajiController extends Controller
         }
     }
 
-    public function destroy($id)
+    public function destroy(Request $request, $id)
     {
+        if ($f = $this->apiForbidden($request)) return $f;
         $companyId = $this->getCompanyId();
         $uzalishaji = Uzalishaji::where('company_id', $companyId)->findOrFail($id);
 
@@ -312,8 +362,9 @@ class UzalishajiController extends Controller
         }
     }
 
-    public function duplicate($id)
+    public function duplicate(Request $request, $id)
     {
+        if ($f = $this->apiForbidden($request)) return $f;
         $companyId = $this->getCompanyId();
         $uzalishaji = Uzalishaji::where('company_id', $companyId)
                                ->with('gharama')
@@ -351,8 +402,9 @@ class UzalishajiController extends Controller
         }
     }
 
-    public function getSummary($id)
+    public function getSummary(Request $request, $id)
     {
+        if ($f = $this->apiForbidden($request)) return $f;
         try {
             $companyId = $this->getCompanyId();
             $uzalishaji = Uzalishaji::where('company_id', $companyId)
@@ -391,6 +443,7 @@ class UzalishajiController extends Controller
 
     public function reports(Request $request)
     {
+        if ($f = $this->apiForbidden($request)) return $f;
         try {
             $companyId = $this->getCompanyId();
             $period = $request->period ?? 'monthly';
@@ -433,6 +486,9 @@ class UzalishajiController extends Controller
 
     private function getCompanyId()
     {
+        if (request()->is('api/*') && request()->user()) {
+            return request()->user()->company_id;
+        }
         if (Auth::check()) {
             return Auth::user()->company_id;
         } elseif (Auth::guard('mfanyakazi')->check()) {

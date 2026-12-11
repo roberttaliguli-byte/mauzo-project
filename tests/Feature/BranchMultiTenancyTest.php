@@ -10,6 +10,7 @@ use Carbon\Carbon;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
 
@@ -84,6 +85,8 @@ class BranchMultiTenancyTest extends TestCase
         $this->defaultBranch = Branch::where('company_id', $this->company->id)->firstOrFail();
         $this->bossToken = $this->boss->createToken('test')->plainTextToken;
         $this->employeeToken = $this->employee->createToken('test')->plainTextToken;
+
+        $this->createMobileModuleTables();
     }
 
     /* ─────────────────── helpers ─────────────────── */
@@ -827,6 +830,566 @@ class BranchMultiTenancyTest extends TestCase
     }
 
     /* ─────────────────── schema ─────────────────── */
+
+    /**
+     * Full production columns for uzalishajis / stock-take tables
+     * (+ branch_id), used by the mobile API module tests below.
+     */
+    private function createMobileModuleTables(): void
+    {
+        // The base fixtures only stub uzalishajis/stock tables; recreate
+        // them with the production columns (+ branch_id from the trait).
+        Schema::dropIfExists('uzalishaji_gharama');
+        Schema::dropIfExists('uzalishajis');
+        Schema::create('uzalishajis', function (Blueprint $t) {
+            $t->id();
+            $t->unsignedBigInteger('company_id')->nullable();
+            $t->unsignedBigInteger('branch_id')->nullable();
+            $t->unsignedBigInteger('bidhaa_id')->nullable();
+            $t->unsignedBigInteger('mtumiaji_id')->nullable();
+            $t->unsignedBigInteger('mfanyakazi_id')->nullable();
+            $t->date('tarehe')->nullable();
+            $t->string('jina')->nullable();
+            $t->string('aina_bidhaa')->nullable();
+            $t->text('maelezo')->nullable();
+            $t->decimal('jumla_gharama', 12, 2)->default(0);
+            $t->decimal('idadi_iliyozalishwa', 12, 2)->default(0);
+            $t->string('kipimo')->nullable();
+            $t->decimal('gharama_kwa_moja', 12, 2)->default(0);
+            $t->decimal('bei_kununua_ilipendekezwa', 12, 2)->default(0);
+            $t->decimal('bei_kuuza_ilichaguliwa', 12, 2)->nullable();
+            $t->decimal('faida_kwa_moja', 12, 2)->nullable();
+            $t->decimal('asilimia_faida', 12, 2)->nullable();
+            $t->decimal('faida_ya_jumla', 12, 2)->nullable();
+            $t->string('status')->nullable();
+            $t->boolean('imekamilika')->default(false);
+            $t->timestamps();
+        });
+        Schema::create('uzalishaji_gharama', function (Blueprint $t) {
+            $t->id();
+            $t->unsignedBigInteger('uzalishaji_id')->nullable();
+            $t->unsignedBigInteger('company_id')->nullable();
+            $t->unsignedBigInteger('branch_id')->nullable();
+            $t->string('jina')->nullable();
+            $t->string('kundi')->nullable();
+            $t->decimal('kiasi', 12, 2)->default(1);
+            $t->decimal('gharama', 12, 2)->default(0);
+            $t->timestamps();
+        });
+
+        Schema::dropIfExists('stock_adjustments');
+        Schema::dropIfExists('stock_take_unmatched');
+        Schema::dropIfExists('stock_take_items');
+        Schema::dropIfExists('stock_takes');
+        Schema::create('stock_takes', function (Blueprint $t) {
+            $t->id();
+            $t->unsignedBigInteger('company_id')->nullable();
+            $t->unsignedBigInteger('branch_id')->nullable();
+            $t->string('reference')->nullable();
+            $t->string('title')->nullable();
+            $t->string('status', 20)->default('counting');
+            $t->unsignedBigInteger('previous_take_id')->nullable();
+            $t->unsignedBigInteger('started_by_id')->nullable();
+            $t->string('started_by_guard', 20)->nullable();
+            $t->string('started_by_name')->nullable();
+            $t->timestamp('started_at')->nullable();
+            $t->string('closed_by_name')->nullable();
+            $t->timestamp('closed_at')->nullable();
+            $t->text('notes')->nullable();
+            $t->json('summary')->nullable();
+            $t->timestamp('applied_at')->nullable();
+            $t->string('applied_by_name')->nullable();
+            $t->timestamps();
+        });
+        Schema::create('stock_take_items', function (Blueprint $t) {
+            $t->id();
+            $t->unsignedBigInteger('stock_take_id')->nullable();
+            $t->unsignedBigInteger('company_id')->nullable();
+            $t->unsignedBigInteger('branch_id')->nullable();
+            $t->unsignedBigInteger('bidhaa_id')->nullable();
+            $t->string('product_name')->nullable();
+            $t->string('unit')->nullable();
+            $t->string('category')->nullable();
+            $t->string('barcode')->nullable();
+            $t->decimal('purchase_price', 14, 2)->default(0);
+            $t->decimal('sell_price', 14, 2)->default(0);
+            $t->decimal('system_qty', 14, 2)->default(0);
+            $t->decimal('physical_qty', 14, 2)->nullable();
+            $t->boolean('is_unavailable')->default(false);
+            $t->decimal('previous_qty', 14, 2)->nullable();
+            $t->timestamp('previous_counted_at')->nullable();
+            $t->decimal('received_qty', 14, 2)->default(0);
+            $t->decimal('sold_qty', 14, 2)->default(0);
+            $t->decimal('returns_in_qty', 14, 2)->default(0);
+            $t->decimal('returns_out_qty', 14, 2)->default(0);
+            $t->decimal('adjustments_qty', 14, 2)->default(0);
+            $t->decimal('expected_qty', 14, 2)->nullable();
+            $t->decimal('diff_system', 14, 2)->nullable();
+            $t->decimal('diff_expected', 14, 2)->nullable();
+            $t->decimal('variance', 14, 2)->nullable();
+            $t->string('status', 30)->default('NOT_COUNTED');
+            $t->timestamp('counted_at')->nullable();
+            $t->string('counted_by')->nullable();
+            $t->string('resolution', 30)->nullable();
+            $t->text('resolution_note')->nullable();
+            $t->string('resolved_by')->nullable();
+            $t->timestamp('resolved_at')->nullable();
+            $t->unsignedBigInteger('adjustment_id')->nullable();
+            $t->timestamps();
+        });
+        Schema::create('stock_take_unmatched', function (Blueprint $t) {
+            $t->id();
+            $t->unsignedBigInteger('stock_take_id')->nullable();
+            $t->unsignedBigInteger('company_id')->nullable();
+            $t->unsignedBigInteger('branch_id')->nullable();
+            $t->string('name');
+            $t->string('unit')->nullable();
+            $t->string('category')->nullable();
+            $t->string('barcode')->nullable();
+            $t->decimal('quantity', 14, 2)->default(0);
+            $t->text('notes')->nullable();
+            $t->string('created_by')->nullable();
+            $t->timestamps();
+        });
+        Schema::create('stock_adjustments', function (Blueprint $t) {
+            $t->id();
+            $t->unsignedBigInteger('company_id')->nullable();
+            $t->unsignedBigInteger('branch_id')->nullable();
+            $t->unsignedBigInteger('bidhaa_id')->nullable();
+            $t->unsignedBigInteger('stock_take_id')->nullable();
+            $t->unsignedBigInteger('stock_take_item_id')->nullable();
+            $t->string('type', 30);
+            $t->boolean('affects_expected')->default(false);
+            $t->decimal('old_qty', 14, 2);
+            $t->decimal('new_qty', 14, 2);
+            $t->decimal('difference', 14, 2);
+            $t->text('reason');
+            $t->unsignedBigInteger('user_id')->nullable();
+            $t->string('user_guard', 20)->nullable();
+            $t->string('user_name')->nullable();
+            $t->timestamps();
+        });
+    }
+
+    /* ─────────────────── helpers ─────────────────── */
+
+    private function apiAs(?string $token, $branchId)
+    {
+        $headers = ['Authorization' => 'Bearer ' . $token, 'Accept' => 'application/json'];
+        if ($branchId !== null) {
+            $headers['X-Branch-Id'] = (string) $branchId;
+        }
+        $this->defaultHeaders = $headers;
+        if ($this->app) {
+            $this->app['auth']->forgetGuards();
+            $this->app[\App\Services\BranchContext::class]->clear();
+        }
+        return $this;
+    }
+
+    private function boss()
+    {
+        return $this->apiAs($this->bossToken, $this->defaultBranch->id);
+    }
+
+    private function makeProduct(string $name, float $stock = 10, float $buy = 1000, float $sell = 1500): int
+    {
+        $res = $this->boss()->postJson('/api/bidhaa', [
+            'jina' => $name, 'aina' => 'Usafi', 'kipimo' => '1kg',
+            'idadi' => $stock, 'bei_nunua' => $buy, 'bei_kuuza' => $sell,
+        ]);
+        $res->assertCreated();
+        return (int) $res->json('data.id');
+    }
+
+    /* ─────────────────── app version ─────────────────── */
+
+    public function test_app_version_endpoint_is_public_and_reports_update(): void
+    {
+        $res = $this->getJson('/api/app/version?build=1');
+        $res->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('data.update_available', true)
+            ->assertJsonPath('data.arm64_url', fn ($v) => is_string($v) && $v !== '');
+        $this->assertNotEmpty($res->json('data.latest_version'));
+        $this->assertNotEmpty($res->json('version')); // legacy top-level alias
+    }
+
+    public function test_app_version_publish_is_boss_only_and_prevents_downgrade(): void
+    {
+        $manifest = public_path('downloads/mauzosheet-update.json');
+        $existedBefore = is_file($manifest);
+        $original = $existedBefore ? file_get_contents($manifest) : null;
+
+        try {
+            $this->apiAs($this->employeeToken, $this->defaultBranch->id)
+                ->postJson('/api/app/version/publish', [
+                    'version' => '9.9.9', 'build_number' => 999,
+                ])
+                ->assertStatus(403);
+
+            $this->boss()->postJson('/api/app/version/publish', [
+                'version' => '1.0.4', 'build_number' => 4,
+                'notes' => 'Toleo jipya', 'mandatory' => false,
+            ])->assertOk()->assertJsonPath('data.version', '1.0.4');
+
+            $this->getJson('/api/app/version?build=3')
+                ->assertOk()
+                ->assertJsonPath('data.latest_version', '1.0.4')
+                ->assertJsonPath('data.latest_build_number', 4)
+                ->assertJsonPath('data.update_available', true);
+
+            // Downgrade publishing is refused.
+            $this->boss()->postJson('/api/app/version/publish', [
+                'version' => '1.0.3', 'build_number' => 3,
+            ])->assertStatus(422);
+        } finally {
+            if ($original !== null) {
+                file_put_contents($manifest, $original);
+            } elseif (is_file($manifest)) {
+                unlink($manifest);
+            }
+        }
+    }
+
+    /* ─────────────────── mengineyo ─────────────────── */
+
+    public function test_mengineyo_crud_and_summary(): void
+    {
+        $this->boss()->postJson('/api/mengineyo', [
+            'chanzo' => 'Huduma ya usafiri', 'kiasi' => 5000,
+            'tarehe' => '2026-12-01', 'maelezo' => 'Test',
+        ])->assertCreated()->assertJsonPath('success', true);
+        $id = (int) DB::table('mengineyo')->where('chanzo', 'Huduma ya usafiri')->value('id');
+        $this->assertGreaterThan(0, $id);
+        $this->assertSame(
+            (int) $this->defaultBranch->id,
+            (int) DB::table('mengineyo')->where('id', $id)->value('branch_id')
+        );
+
+        $this->boss()->postJson('/api/mengineyo/banking', [
+            'benki' => 'CRDB', 'kiasi' => 20000, 'tarehe' => '2026-12-02',
+        ])->assertCreated();
+
+        $res = $this->boss()->getJson('/api/mengineyo?start_date=2026-12-01&end_date=2026-12-31');
+        $res->assertOk()
+            ->assertJsonPath('summary.mapato_mengineyo', 5000)
+            ->assertJsonPath('summary.total_banked', 20000)
+            ->assertJsonPath('mapato.data.0.chanzo', 'Huduma ya usafiri');
+        $this->assertContains('CRDB', $res->json('banks'));
+
+        $this->boss()->putJson('/api/mengineyo/' . $id, [
+            'chanzo' => 'Huduma ya usafiri', 'kiasi' => 6000,
+            'tarehe' => '2026-12-01',
+        ])->assertOk();
+        $this->assertEqualsWithDelta(6000, (float) DB::table('mengineyo')->where('id', $id)->value('kiasi'), 0.001);
+
+        $bankId = (int) DB::table('banking')->where('benki', 'CRDB')->value('id');
+        $this->boss()->deleteJson('/api/mengineyo/banking/' . $bankId)->assertOk();
+        $this->assertDatabaseMissing('banking', ['id' => $bankId]);
+    }
+
+    /* ─────────────────── uzalishaji ─────────────────── */
+
+    public function test_uzalishaji_is_boss_only_and_completion_adds_stock(): void
+    {
+        $payload = [
+            'tarehe' => '2026-12-05', 'jina' => 'Batch ya Sabuni',
+            'aina_bidhaa' => 'Sabuni', 'idadi' => 50, 'kipimo' => 'pcs',
+            'gharama' => [
+                ['jina' => 'Mafuta', 'kundi' => 'malighafi', 'kiasi' => 10, 'gharama' => 20000],
+                ['jina' => 'Kazi', 'kundi' => 'mishahara', 'kiasi' => 1, 'gharama' => 10000],
+            ],
+        ];
+
+        $this->apiAs($this->employeeToken, $this->defaultBranch->id)
+            ->postJson('/api/uzalishaji', $payload)
+            ->assertStatus(403);
+
+        $res = $this->boss()->postJson('/api/uzalishaji', $payload);
+        $res->assertOk()->assertJsonPath('success', true);
+        $runId = (int) $res->json('data.id');
+        $this->assertEqualsWithDelta(30000, (float) DB::table('uzalishajis')->where('id', $runId)->value('jumla_gharama'), 0.001);
+        $this->assertEqualsWithDelta(600, (float) DB::table('uzalishajis')->where('id', $runId)->value('gharama_kwa_moja'), 0.001);
+
+        $this->boss()->getJson('/api/uzalishaji?status=pending')
+            ->assertOk()
+            ->assertJsonPath('statistics.pending', 1)
+            ->assertJsonPath('data.0.id', $runId);
+
+        $this->boss()->postJson('/api/uzalishaji/' . $runId . '/complete', [
+            'jina_bidhaa' => 'Sabuni ya Uzalishaji', 'kipimo' => 'pcs',
+            'idadi' => 50, 'bei_nunua' => 600, 'bei_kuuza' => 1000,
+        ])->assertOk()->assertJsonPath('success', true);
+
+        $product = DB::table('bidhaas')->where('jina', 'Sabuni ya Uzalishaji')->first();
+        $this->assertNotNull($product);
+        $this->assertEqualsWithDelta(50, (float) $product->idadi, 0.001);
+        $this->assertSame((int) $this->defaultBranch->id, (int) $product->branch_id);
+        $this->assertSame((int) $product->id, (int) DB::table('uzalishajis')->where('id', $runId)->value('bidhaa_id'));
+
+        $this->boss()->getJson('/api/uzalishaji/reports?period=monthly')
+            ->assertOk()
+            ->assertJsonPath('data.total_productions', 1)
+            ->assertJsonPath('data.total_quantity', 50);
+    }
+
+    /* ─────────────────── stock taking ─────────────────── */
+
+    public function test_stocktake_count_resolve_close_flow(): void
+    {
+        $this->apiAs($this->employeeToken, $this->defaultBranch->id)
+            ->getJson('/api/stocktake')
+            ->assertStatus(403);
+
+        $res = $this->boss()->postJson('/api/stocktake', ['title' => 'Ukaguzi wa majaribio']);
+        $res->assertCreated();
+        $takeId = (int) $res->json('data.id');
+
+        // Starting again while one is open is refused.
+        $this->boss()->postJson('/api/stocktake')->assertStatus(422);
+
+        $items = $this->boss()->getJson('/api/stocktake/' . $takeId . '/items')->assertOk();
+        $legacy = collect($items->json('data'))->firstWhere('name', 'Legacy Sabuni');
+        $this->assertNotNull($legacy, 'Stock taking must list ALL products');
+        $itemId = (int) $legacy['id'];
+
+        // Physical 15 vs system 20 = shortage.
+        $this->boss()->postJson('/api/stocktake/' . $takeId . '/items/' . $itemId . '/count', [
+            'physical_qty' => 15,
+        ])->assertOk()->assertJsonPath('item.status', 'SHORTAGE');
+
+        // Reconcile with a reason: stock is adjusted to the count.
+        $this->boss()->postJson('/api/stocktake/' . $takeId . '/resolve', [
+            'item_ids' => [$itemId], 'action' => 'adjusted',
+            'note' => 'Sabuni iliharibika dukani',
+        ])->assertOk();
+        $this->assertEqualsWithDelta(15, (float) DB::table('bidhaas')->where('jina', 'Legacy Sabuni')->value('idadi'), 0.001);
+
+        $this->boss()->postJson('/api/stocktake/' . $takeId . '/close')->assertOk();
+
+        $index = $this->boss()->getJson('/api/stocktake')->assertOk();
+        $this->assertNull($index->json('open'));
+        $this->assertContains($takeId, collect($index->json('history'))->pluck('id')->all());
+    }
+
+    /* ─────────────────── purchases credit + payment ─────────────────── */
+
+    public function test_purchase_credit_partial_payment_and_settlement(): void
+    {
+        $productId = $this->makeProduct('Dawa A', 10);
+
+        $res = $this->boss()->postJson('/api/manunuzi', [
+            'bidhaa_id' => $productId, 'idadi' => 2, 'bei_nunua' => 1000,
+            'bei_kuuza' => 1500, 'bei_type' => 'rejareja',
+            'saplaya' => 'SupplierZ', 'kiasi_kilicholipwa' => 400,
+        ]);
+        $res->assertOk()
+            ->assertJsonPath('data.paymentStatus', 'nusu')
+            ->assertJsonPath('data.paidAmount', 400)
+            ->assertJsonPath('data.remainingDebt', 1600);
+        $purchaseId = (int) $res->json('data.id');
+        $this->assertEqualsWithDelta(12, (float) DB::table('bidhaas')->where('id', $productId)->value('idadi'), 0.001);
+
+        // Overpayment is refused.
+        $this->boss()->postJson('/api/manunuzi/' . $purchaseId . '/payment', [
+            'amount' => 999999,
+        ])->assertStatus(422);
+
+        $this->boss()->postJson('/api/manunuzi/' . $purchaseId . '/payment', [
+            'amount' => 1600,
+        ])->assertOk()
+            ->assertJsonPath('data.paymentStatus', 'imekamilika')
+            ->assertJsonPath('data.remainingDebt', 0);
+
+        // Batch purchase with partial payment: debt = total - paid.
+        $res2 = $this->boss()->postJson('/api/manunuzi', [
+            'saplaya' => 'SupplierZ', 'kiasi_kilicholipwa' => 1000,
+            'items' => [
+                ['bidhaa_id' => $productId, 'idadi' => 1, 'bei_nunua' => 1000, 'bei_kuuza' => 1500],
+                ['bidhaa_id' => $productId, 'idadi' => 2, 'bei_nunua' => 2000, 'bei_kuuza' => 1500],
+            ],
+        ]);
+        $res2->assertOk();
+        $firstId = (int) $res2->json('data.id');
+        $detail = $this->boss()->getJson('/api/manunuzi/' . $firstId)->assertOk();
+        $remaining = collect($detail->json('batch'))->sum('remainingDebt');
+        $this->assertEqualsWithDelta(2000, (float) $remaining, 0.001);
+
+        // Payment-status filter sees only open purchases now.
+        $open = $this->boss()->getJson('/api/manunuzi?payment_status=deni');
+        $open->assertOk();
+        $this->assertGreaterThan(0, $open->json('meta.total'));
+    }
+
+    /* ─────────────────── quick update + excel ─────────────────── */
+
+    public function test_quick_update_partial_and_permission(): void
+    {
+        $productId = $this->makeProduct('Dawa B', 10);
+
+        $this->boss()->patchJson('/api/bidhaa/' . $productId . '/quick-update', [
+            'bei_kuuza' => 1800,
+        ])->assertOk()->assertJsonPath('data.sellingPrice', 1800);
+
+        // Untouched fields survive a partial update.
+        $row = DB::table('bidhaas')->where('id', $productId)->first();
+        $this->assertEqualsWithDelta(1000, (float) $row->bei_nunua, 0.001);
+        $this->assertEqualsWithDelta(10, (float) $row->idadi, 0.001);
+
+        // Selling below buying price is refused.
+        $this->boss()->patchJson('/api/bidhaa/' . $productId . '/quick-update', [
+            'bei_kuuza' => 500,
+        ])->assertStatus(422);
+
+        // mdogo employees may not quick-update.
+        $this->apiAs($this->employeeToken, $this->defaultBranch->id)
+            ->patchJson('/api/bidhaa/' . $productId . '/quick-update', [
+                'bei_kuuza' => 1900,
+            ])
+            ->assertStatus(403);
+    }
+
+    public function test_excel_import_dry_run_template_and_idempotent_reupload(): void
+    {
+        $csv = "Jina la Bidhaa,Aina,Kipimo,Idadi,Bei Nunua (TZS),Bei Rejareja (TZS),Bei Jumla (TZS),Expiry Date,Barcode\n"
+            . "Sukari Mfuko,Vyakula,1kg,25,1500,2000,1800,2027-01-01,EXL001\n"
+            . "Chumvi,Vyakula,500g,10,300,500,,,\n";
+        $path = tempnam(sys_get_temp_dir(), 'mauzo_excel_') . '.csv';
+        file_put_contents($path, $csv);
+        $file = new UploadedFile($path, 'bidhaa.csv', 'text/csv', null, true);
+
+        try {
+            $this->assertSame(0, (int) DB::table('bidhaas')->where('jina', 'Sukari Mfuko')->count());
+
+            $dry = $this->boss()->post('/api/bidhaa/upload-excel', [
+                'file' => $file, 'dry_run' => '1',
+            ]);
+            $dry->assertOk()
+                ->assertJsonPath('dry_run', true)
+                ->assertJsonPath('created', 2)
+                ->assertJsonPath('failed', 0);
+            $this->assertNotEmpty($dry->json('preview'));
+            // Dry run must not write anything.
+            $this->assertSame(0, (int) DB::table('bidhaas')->where('jina', 'Sukari Mfuko')->count());
+
+            $file2 = new UploadedFile($path, 'bidhaa.csv', 'text/csv', null, true);
+            $this->boss()->post('/api/bidhaa/upload-excel', ['file' => $file2])
+                ->assertOk()
+                ->assertJsonPath('created', 2)
+                ->assertJsonPath('failed', 0);
+            $this->assertSame(1, (int) DB::table('bidhaas')->where('jina', 'Sukari Mfuko')->count());
+
+            // Re-uploading the same file updates instead of duplicating.
+            $file3 = new UploadedFile($path, 'bidhaa.csv', 'text/csv', null, true);
+            $this->boss()->post('/api/bidhaa/upload-excel', ['file' => $file3])
+                ->assertOk()
+                ->assertJsonPath('created', 0)
+                ->assertJsonPath('updated', 2);
+            $this->assertSame(1, (int) DB::table('bidhaas')->where('jina', 'Sukari Mfuko')->count());
+        } finally {
+            @unlink($path);
+        }
+
+        $template = $this->boss()->get('/api/bidhaa/import-template');
+        $template->assertOk();
+        $this->assertStringContainsString('spreadsheet', (string) $template->headers->get('content-type'));
+    }
+
+    public function test_excel_xlsx_import_is_accepted(): void
+    {
+        $spreadsheet = new \PhpOffice\PhpSpreadsheet\Spreadsheet();
+        $sheet = $spreadsheet->getActiveSheet();
+        $headers = ['Jina la Bidhaa', 'Aina', 'Kipimo', 'Idadi', 'Bei Nunua (TZS)', 'Bei Rejareja (TZS)', 'Bei Jumla (TZS)', 'Expiry Date', 'Barcode'];
+        foreach ($headers as $i => $h) {
+            $col = \PhpOffice\PhpSpreadsheet\Cell\Coordinate::stringFromColumnIndex($i + 1);
+            $sheet->setCellValue($col . '1', $h);
+        }
+        $sheet->fromArray([['Unga Mfuko', 'Vyakula', '2kg', 40, 2500, 3200, 2900, '2027-06-30', 'XLSX001']], null, 'A2');
+        $path = tempnam(sys_get_temp_dir(), 'mauzo_xlsx_') . '.xlsx';
+        (new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($spreadsheet))->save($path);
+
+        try {
+            $file = new UploadedFile(
+                $path,
+                'bidhaa.xlsx',
+                'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+                null,
+                true
+            );
+            $this->boss()->post('/api/bidhaa/upload-excel', ['file' => $file])
+                ->assertOk()
+                ->assertJsonPath('created', 1)
+                ->assertJsonPath('failed', 0);
+            $this->assertDatabaseHas('bidhaas', [
+                'jina' => 'Unga Mfuko', 'aina' => 'Vyakula', 'kipimo' => '2kg', 'barcode' => 'XLSX001',
+            ]);
+        } finally {
+            @unlink($path);
+        }
+    }
+
+    /* ─────────────────── customer balance + supplier detail ─────────────────── */
+
+    public function test_customer_payload_includes_outstanding_balance(): void
+    {
+        $res = $this->boss()->postJson('/api/wateja', [
+            'jina' => 'Mteja wa Deni', 'simu' => '0712999888',
+        ]);
+        $res->assertCreated();
+        $customerId = (int) $res->json('data.id');
+
+        DB::table('madenis')->insert([
+            'company_id' => $this->company->id,
+            'branch_id' => $this->defaultBranch->id,
+            'mteja_id' => $customerId,
+            'idadi' => 2, 'bei' => 1500, 'jumla' => 3000, 'baki' => 2500,
+            'jina_mkopaji' => 'Mteja wa Deni', 'simu' => '0712999888',
+            'created_at' => now(), 'updated_at' => now(),
+        ]);
+
+        $this->boss()->getJson('/api/wateja/' . $customerId)
+            ->assertOk()
+            ->assertJsonPath('data.outstandingBalance', 2500)
+            ->assertJsonPath('data.hasOutstandingDebt', true);
+    }
+
+    public function test_supplier_detail_shows_balance_and_purchases(): void
+    {
+        if (!Schema::hasTable('histories')) {
+            Schema::create('histories', function (Blueprint $table) {
+                $table->id();
+                $table->string('user');
+                $table->string('action');
+                $table->text('details')->nullable();
+                $table->timestamps();
+            });
+        }
+        $res = $this->boss()->postJson('/api/masaplaya', [
+            'jina' => 'SupplierZ', 'simu' => '0712000111',
+        ]);
+        $res->assertCreated();
+        $supplierId = (int) $res->json('data.id');
+        $this->assertGreaterThan(0, $supplierId);
+
+        $productId = $this->makeProduct('Dawa C', 5);
+        $this->boss()->postJson('/api/manunuzi', [
+            'bidhaa_id' => $productId, 'idadi' => 1, 'bei_nunua' => 1000,
+            'bei_kuuza' => 1500, 'bei_type' => 'rejareja',
+            'saplaya' => 'SupplierZ', 'kiasi_kilicholipwa' => 400,
+        ])->assertOk();
+
+        $detail = $this->boss()->getJson('/api/masaplaya/' . $supplierId);
+        $detail->assertOk()
+            ->assertJsonPath('data.outstanding_balance', 600)
+            ->assertJsonPath('data.purchase_count', 1)
+            ->assertJsonPath('data.purchases.0.remainingDebt', 600);
+
+        $list = $this->boss()->getJson('/api/masaplaya?search=SupplierZ')->assertOk();
+        $row = collect($list->json('data'))->firstWhere('id', $supplierId);
+        $this->assertNotNull($row);
+        $this->assertEqualsWithDelta(600, (float) $row['outstanding_balance'], 0.001);
+    }
 
     private function createBaseTables(): void
     {

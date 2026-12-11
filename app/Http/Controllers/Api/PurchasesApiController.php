@@ -53,6 +53,15 @@ class PurchasesApiController extends Controller
             ]);
         }
 
+        if ($request->filled('supplier')) {
+            $query->where('saplaya', 'like', '%' . trim((string) $request->input('supplier')) . '%');
+        }
+
+        $paymentStatus = $request->input('payment_status');
+        if (in_array($paymentStatus, ['deni', 'nusu', 'imekamilika'], true)) {
+            $query->where('hali_ya_malipo', $paymentStatus);
+        }
+
         $paginator = $query->paginate($perPage);
 
         return response()->json([
@@ -123,6 +132,9 @@ class PurchasesApiController extends Controller
             'saplaya'   => 'nullable|string|max:255',
             'simu'      => 'nullable|string|max:20',
             'mengineyo' => 'nullable|string|max:500',
+            // Optional amount paid now. Omit = paid in full (legacy behaviour).
+            // 0 = credit purchase (deni); partial = nusu.
+            'kiasi_kilicholipwa' => 'nullable|numeric|min:0',
         ]);
 
         if ($v->fails()) {
@@ -141,14 +153,22 @@ class PurchasesApiController extends Controller
             return $this->err('Bei ya kuuza haiwezi kuwa chini ya bei ya kununua.', 422);
         }
 
-        return DB::transaction(function () use ($request, $companyId, $userId, $unitCost) {
+        $totalCost = $request->bei_type === 'kwa_zote'
+            ? (float) $request->bei_nunua
+            : ($unitCost * (float) $request->idadi);
+        $paid = $request->exists('kiasi_kilicholipwa') && $request->kiasi_kilicholipwa !== null
+            ? (float) $request->kiasi_kilicholipwa
+            : $totalCost;
+        if ($paid > $totalCost + 0.001) {
+            return $this->err('Kiasi kilicholipwa hakiwezi kuzidi jumla ya manunuzi.', 422);
+        }
+        $paid = min($paid, $totalCost);
+        $hali = $paid >= $totalCost ? 'imekamilika' : ($paid > 0 ? 'nusu' : 'deni');
+
+        return DB::transaction(function () use ($request, $companyId, $userId, $unitCost, $totalCost, $paid, $hali) {
             $bidhaa = Bidhaa::where('id', $request->bidhaa_id)
                 ->where('company_id', $companyId)
                 ->firstOrFail();
-
-            $totalCost = $request->bei_type === 'kwa_zote'
-                ? $request->bei_nunua
-                : ($unitCost * $request->idadi);
 
             $manunuzi = Manunuzi::create([
                 'company_id'         => $companyId,
@@ -160,9 +180,9 @@ class PurchasesApiController extends Controller
                 'saplaya'            => $request->saplaya,
                 'simu'               => $request->simu,
                 'mengineyo'          => $request->mengineyo,
-                'hali_ya_malipo'     => 'imekamilika',
-                'kiasi_kilicholipwa' => $totalCost,
-                'deni_lililobaki'    => 0,
+                'hali_ya_malipo'     => $hali,
+                'kiasi_kilicholipwa' => $paid,
+                'deni_lililobaki'    => max(0, $totalCost - $paid),
                 'created_by'         => $userId,
                 'status'             => 'final',
             ]);
@@ -455,9 +475,19 @@ class PurchasesApiController extends Controller
 
         if ($draftItems->isEmpty()) return $this->err('Draft haipatikani.', 404);
 
-        return DB::transaction(function () use ($draftItems, $companyId) {
+        $batchTotal = (float) $draftItems->sum('bei');
+        $paidTotal = $request->exists('kiasi_kilicholipwa') && $request->kiasi_kilicholipwa !== null
+            ? (float) $request->kiasi_kilicholipwa
+            : $batchTotal;
+        if ($paidTotal < 0 || $paidTotal > $batchTotal + 0.001) {
+            return $this->err('Kiasi kilicholipwa hakiwezi kuzidi jumla ya manunuzi.', 422);
+        }
+        $paidTotal = min($paidTotal, $batchTotal);
+
+        return DB::transaction(function () use ($draftItems, $companyId, $paidTotal) {
             $batchId = 'RIS-' . date('Ymd') . '-' . strtoupper(Str::random(4));
             $first   = null;
+            $remainingPaid = $paidTotal;
 
             foreach ($draftItems as $item) {
                 $bidhaa = $item->bidhaa;
@@ -480,6 +510,8 @@ class PurchasesApiController extends Controller
                 }
                 if (!$bidhaa) continue;
 
+                $paidItem = min((float) $item->bei, max(0.0, $remainingPaid));
+                $remainingPaid -= $paidItem;
                 $item->update([
                     'bidhaa_id'       => $bidhaa->id,
                     'new_bidhaa'      => null,
@@ -490,6 +522,9 @@ class PurchasesApiController extends Controller
                     'draft_owner_id'  => null,
                     'draft_updated_at'=> null,
                     'created_at'      => now(),
+                    'hali_ya_malipo'     => $paidItem >= (float) $item->bei ? 'imekamilika' : ($paidItem > 0 ? 'nusu' : 'deni'),
+                    'kiasi_kilicholipwa' => $paidItem,
+                    'deni_lililobaki'    => max(0, (float) $item->bei - $paidItem),
                 ]);
 
                 if (!$first) $first = $item;
@@ -537,7 +572,19 @@ class PurchasesApiController extends Controller
                 return $this->err("Bidhaa #{$n}: bei ya kuuza ni chini ya bei ya kununua", 422);
         }
 
-        return DB::transaction(function () use ($items, $request, $companyId, $userId) {
+        // Optional batch-level amount paid now (omit = paid in full).
+        // Payments are applied to items in order; any remainder is supplier debt.
+        $batchTotal = collect($items)->sum(fn ($item) => (float) ($item['bei_nunua'] ?? 0));
+        $paidTotal = $request->exists('kiasi_kilicholipwa') && $request->kiasi_kilicholipwa !== null
+            ? (float) $request->kiasi_kilicholipwa
+            : $batchTotal;
+        if ($paidTotal < 0 || $paidTotal > $batchTotal + 0.001) {
+            return $this->err('Kiasi kilicholipwa hakiwezi kuzidi jumla ya manunuzi.', 422);
+        }
+        $paidTotal = min($paidTotal, $batchTotal);
+
+        return DB::transaction(function () use ($items, $request, $companyId, $userId, $paidTotal) {
+            $remainingPaid = $paidTotal;
             $batchId = 'RIS-' . date('Ymd') . '-' . strtoupper(Str::random(4));
             $first   = null;
 
@@ -574,6 +621,10 @@ class PurchasesApiController extends Controller
                         ->firstOrFail();
                 }
 
+                $paidItem = min($totalCost, max(0.0, $remainingPaid));
+                $remainingPaid -= $paidItem;
+                $haliItem = $paidItem >= $totalCost ? 'imekamilika' : ($paidItem > 0 ? 'nusu' : 'deni');
+
                 $m = Manunuzi::create([
                     'company_id'         => $companyId,
                     'batch_id'           => $batchId,
@@ -585,9 +636,9 @@ class PurchasesApiController extends Controller
                     'saplaya'            => $request->saplaya,
                     'simu'               => $request->simu,
                     'mengineyo'          => $request->mengineyo,
-                    'hali_ya_malipo'     => 'imekamilika',
-                    'kiasi_kilicholipwa' => $totalCost,
-                    'deni_lililobaki'    => 0,
+                    'hali_ya_malipo'     => $haliItem,
+                    'kiasi_kilicholipwa' => $paidItem,
+                    'deni_lililobaki'    => max(0, $totalCost - $paidItem),
                     'created_by'         => $userId,
                     'status'             => 'final',
                 ]);
@@ -619,6 +670,47 @@ class PurchasesApiController extends Controller
         });
     }
 
+    /* ─────────────────────────────────────────────────────
+     | POST /api/manunuzi/{id}/payment
+     | Record a supplier payment against outstanding purchase debt.
+     | Uses Manunuzi::recordPayment() — the same rule as the web.
+     ───────────────────────────────────────────────────── */
+    public function recordPayment(Request $request, $id)
+    {
+        $companyId = $this->companyId($request);
+        if (!$companyId) return $this->err403();
+
+        $v = validator($request->all(), [
+            'amount' => 'required|numeric|min:0.01',
+        ]);
+        if ($v->fails()) {
+            return response()->json([
+                'success' => false,
+                'errors' => $v->errors(),
+                'message' => $v->errors()->first(),
+            ], 422);
+        }
+
+        return DB::transaction(function () use ($request, $id, $companyId) {
+            $m = Manunuzi::where('company_id', $companyId)
+                ->where('status', 'final')
+                ->lockForUpdate()
+                ->find($id);
+            if (!$m) return $this->err('Manunuzi haipatikani.', 404);
+            if ((float) $m->deni_lililobaki <= 0) {
+                return $this->err('Manunuzi hii haina deni lililobaki.', 422);
+            }
+            if (!$m->recordPayment((float) $request->amount)) {
+                return $this->err('Kiasi hakiwezi kuwa kikubwa kuliko deni lililobaki.', 422);
+            }
+            return response()->json([
+                'success' => true,
+                'message' => 'Malipo yamehifadhiwa!',
+                'data' => $this->payload($m->fresh(['bidhaa'])),
+            ]);
+        });
+    }
+
     private function payload(Manunuzi $m): array
     {
         return [
@@ -636,6 +728,9 @@ class PurchasesApiController extends Controller
             'expiry'          => $m->expiry,
             'supplier'        => $m->saplaya,
             'supplierPhone'   => $m->simu,
+            'paymentStatus'   => $m->hali_ya_malipo,
+            'paidAmount'      => (float) $m->kiasi_kilicholipwa,
+            'remainingDebt'   => (float) $m->deni_lililobaki,
             'notes'           => $m->mengineyo,
             'createdBy'       => $m->created_by,
             'createdAt'       => $m->created_at?->toIso8601String(),

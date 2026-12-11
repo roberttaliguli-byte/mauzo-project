@@ -10,6 +10,7 @@ use App\Models\StockTake;
 use App\Models\StockTakeItem;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * All stock-taking maths lives here.
@@ -79,16 +80,19 @@ class StockTakeService
         $existing = array_flip($take->items()->pluck('bidhaa_id')->all());
         $added = 0;
         $now = now();
+        // Bulk inserts bypass the model's creating hook; stamp branch_id
+        // explicitly where the column exists (production schema does).
+        $hasBranchColumn = Schema::hasColumn('stock_take_items', 'branch_id');
 
         Bidhaa::query()
             ->where('company_id', $take->company_id)
             ->select('id', 'jina', 'aina', 'kipimo', 'barcode', 'idadi', 'bei_nunua', 'bei_kuuza')
             ->orderBy('id')
-            ->chunkById(500, function ($chunk) use ($take, &$existing, &$added, $now) {
+            ->chunkById(500, function ($chunk) use ($take, &$existing, &$added, $now, $hasBranchColumn) {
                 $rows = [];
                 foreach ($chunk as $p) {
                     if (isset($existing[$p->id])) continue;
-                    $rows[] = [
+                    $row = [
                         'stock_take_id'  => $take->id,
                         'company_id'     => $take->company_id,
                         'bidhaa_id'      => $p->id,
@@ -103,6 +107,10 @@ class StockTakeService
                         'created_at'     => $now,
                         'updated_at'     => $now,
                     ];
+                    if ($hasBranchColumn) {
+                        $row['branch_id'] = $take->branch_id;
+                    }
+                    $rows[] = $row;
                 }
                 if ($rows) {
                     StockTakeItem::insert($rows);

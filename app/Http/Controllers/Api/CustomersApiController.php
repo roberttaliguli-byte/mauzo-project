@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Madeni;
 use App\Models\Mteja;
 use App\Models\Order;
 use Illuminate\Http\Request;
@@ -50,10 +51,12 @@ class CustomersApiController extends Controller
             ->orderByDesc('created_at')
             ->paginate($perPage);
 
+        $balances = $this->balancesFor(collect($paginator->items()));
+
         return response()->json([
             'success' => true,
             'data'    => collect($paginator->items())
-                ->map(fn (Mteja $customer) => $this->customerPayload($customer))
+                ->map(fn (Mteja $customer) => $this->customerPayload($customer, $balances[$customer->id] ?? 0.0))
                 ->values(),
             'summary' => $summary,
             'meta'    => $this->meta($paginator),
@@ -63,8 +66,10 @@ class CustomersApiController extends Controller
         ]);
     }
 
-    private function customerPayload(Mteja $customer)
+    private function customerPayload(Mteja $customer, ?float $outstandingBalance = null)
     {
+        $balance = $outstandingBalance ?? $this->balancesFor(collect([$customer]))[$customer->id] ?? 0.0;
+
         return [
             'id'           => (int) $customer->id,
             'name'         => $customer->jina,
@@ -72,9 +77,55 @@ class CustomersApiController extends Controller
             'email'        => $customer->barua_pepe,
             'address'      => $customer->anapoishi,
             'customerCode' => $customer->customer_code,
+            'outstandingBalance' => (float) $balance,
+            'hasOutstandingDebt' => $balance > 0,
             'createdAt'    => $customer->created_at?->toIso8601String(),
             'updatedAt'    => $customer->updated_at?->toIso8601String(),
         ];
+    }
+
+    /**
+     * Outstanding credit per customer = SUM(madenis.baki), the same stored
+     * balance the web uses. Debts recorded without a mteja_id are matched
+     * by borrower name + phone.
+     */
+    private function balancesFor($customers): array
+    {
+        $ids = $customers->pluck('id')->map(fn ($id) => (int) $id)->all();
+        if (!$ids) return [];
+
+        $byId = Madeni::query()
+            ->whereIn('mteja_id', $ids)
+            ->selectRaw('mteja_id, SUM(baki) as total')
+            ->groupBy('mteja_id')
+            ->pluck('total', 'mteja_id');
+
+        $balances = [];
+        foreach ($ids as $id) {
+            $balances[$id] = (float) ($byId[$id] ?? 0);
+        }
+
+        $orphans = $customers->filter(
+            fn (Mteja $c) => trim((string) $c->simu) !== ''
+        );
+        if ($orphans->isNotEmpty()) {
+            $byNamePhone = Madeni::query()
+                ->whereNull('mteja_id')
+                ->whereIn('simu', $orphans->pluck('simu')->unique()->values())
+                ->selectRaw('jina_mkopaji, simu, SUM(baki) as total')
+                ->groupBy('jina_mkopaji', 'simu')
+                ->get()
+                ->keyBy(fn ($r) => $r->jina_mkopaji . '|' . $r->simu);
+
+            foreach ($orphans as $c) {
+                $key = $c->jina . '|' . $c->simu;
+                if (isset($byNamePhone[$key])) {
+                    $balances[$c->id] += (float) $byNamePhone[$key]->total;
+                }
+            }
+        }
+
+        return $balances;
     }
 
     private function summaryFor($query)

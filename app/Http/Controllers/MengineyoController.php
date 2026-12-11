@@ -18,7 +18,12 @@ class MengineyoController extends Controller
     private function getCompanyId()
     {
         $user = null;
-        
+
+        // Mobile API (Sanctum): the resolved token user.
+        if (request()->is('api/*') && request()->user()) {
+            return request()->user()->company_id ?? null;
+        }
+
         if (Auth::guard('mfanyakazi')->check()) {
             $user = Auth::guard('mfanyakazi')->user();
         } elseif (Auth::guard('web')->check()) {
@@ -41,11 +46,15 @@ class MengineyoController extends Controller
         $end_date = $request->get('end_date');
         $bank_filter = $request->get('bank_filter');
         $tab = $request->get('tab', 'mapato');
-        
+
+        if ($request->is('api/*')) {
+            return $this->apiIndex($request, $companyId, $search, $start_date, $end_date, $bank_filter);
+        }
+
         // ========== MENGINEYO (Other Income) - Company Specific ==========
         $mengineyo = Mengineyo::query()
             ->where('company_id', $companyId)
-            ->when($search, fn($q, $s) => $q->where('chanzo', 'like', "%{$s}%")->orWhere('maelezo', 'like', "%{$s}%"))
+            ->when($search, fn($q, $s) => $q->where(fn ($w) => $w->where('chanzo', 'like', "%{$s}%")->orWhere('maelezo', 'like', "%{$s}%")))
             ->when($start_date && $end_date, fn($q) => $q->whereBetween('tarehe', [$start_date, $end_date]))
             ->orderBy('tarehe', 'desc')
             ->paginate(20);
@@ -143,6 +152,89 @@ class MengineyoController extends Controller
         ));
     }
     
+    /**
+     * Mobile API listing: same filters and totals as the web index
+     * (totals honour the date filter only, exactly like the web page).
+     */
+    private function apiIndex(Request $request, $companyId, $search, $start_date, $end_date, $bank_filter)
+    {
+        $perPage = min(100, max(1, (int) $request->get('per_page', 20)));
+
+        $mapatoPaginator = Mengineyo::query()
+            ->where('company_id', $companyId)
+            ->when($search, fn($q, $s) => $q->where(function ($w) use ($s) {
+                $w->where('chanzo', 'like', "%{$s}%")->orWhere('maelezo', 'like', "%{$s}%");
+            }))
+            ->when($start_date && $end_date, fn($q) => $q->whereBetween('tarehe', [$start_date, $end_date]))
+            ->orderBy('tarehe', 'desc')
+            ->orderBy('id', 'desc')
+            ->paginate($perPage, ['*'], 'mapato_page');
+
+        $bankingPaginator = Banking::query()
+            ->where('company_id', $companyId)
+            ->when($start_date && $end_date, fn($q) => $q->whereBetween('tarehe', [$start_date, $end_date]))
+            ->when($bank_filter, fn($q) => $q->where('benki', $bank_filter))
+            ->when($search, fn($q) => $q->where('maelezo', 'like', "%{$search}%"))
+            ->orderBy('tarehe', 'desc')
+            ->orderBy('id', 'desc')
+            ->paginate($perPage, ['*'], 'banking_page');
+
+        $mapatoMengine = Mengineyo::where('company_id', $companyId)
+            ->when($start_date && $end_date, fn($q) => $q->whereBetween('tarehe', [$start_date, $end_date]))
+            ->sum('kiasi');
+
+        $totalBanked = Banking::where('company_id', $companyId)
+            ->when($start_date && $end_date, fn($q) => $q->whereBetween('tarehe', [$start_date, $end_date]))
+            ->sum('kiasi');
+
+        $banks = Banking::where('company_id', $companyId)->distinct()->pluck('benki');
+
+        $totalMauzo = Mauzo::where('company_id', $companyId)
+            ->when($start_date && $end_date, function($q) use ($start_date, $end_date) {
+                $q->whereDate('created_at', '>=', $start_date)
+                  ->whereDate('created_at', '<=', $end_date);
+            })
+            ->sum('jumla');
+
+        $totalMadeni = Marejesho::where('company_id', $companyId)
+            ->when($start_date && $end_date, function($q) use ($start_date, $end_date) {
+                $q->whereDate('tarehe', '>=', $start_date)
+                  ->whereDate('tarehe', '<=', $end_date);
+            })
+            ->sum('kiasi');
+
+        $totalMapato = $totalMauzo + $totalMadeni;
+
+        $meta = fn ($p) => [
+            'current_page' => $p->currentPage(),
+            'last_page' => $p->lastPage(),
+            'per_page' => $p->perPage(),
+            'total' => $p->total(),
+        ];
+
+        return response()->json([
+            'success' => true,
+            'summary' => [
+                'total_mauzo' => (float) $totalMauzo,
+                'total_madeni' => (float) $totalMadeni,
+                'total_mapato' => (float) $totalMapato,
+                'mapato_mengineyo' => (float) $mapatoMengine,
+                'jumla_kuu' => (float) ($totalMapato + $mapatoMengine),
+                'total_banked' => (float) $totalBanked,
+                'percentage_from_mengineyo' => $totalMapato > 0 ? round(($mapatoMengine / $totalMapato) * 100, 1) : 0,
+                'percentage_banked' => $totalMauzo > 0 ? round(($totalBanked / $totalMauzo) * 100, 1) : 0,
+            ],
+            'mapato' => ['data' => $mapatoPaginator->items(), 'meta' => $meta($mapatoPaginator)],
+            'banking' => ['data' => $bankingPaginator->items(), 'meta' => $meta($bankingPaginator)],
+            'banks' => $banks,
+        ]);
+    }
+
+    private function apiActorId(Request $request)
+    {
+        return $request->user()?->id ?? Auth::guard('mfanyakazi')->id() ?? Auth::id();
+    }
+
     // Store Mengineyo with company_id
     public function storeMengineyo(Request $request)
     {
@@ -160,10 +252,13 @@ class MengineyoController extends Controller
         ]);
         
         $validated['company_id'] = $companyId;
-        $validated['mfanyakazi_id'] = Auth::guard('mfanyakazi')->id() ?? Auth::id();
-        
-        Mengineyo::create($validated);
-        
+        $validated['mfanyakazi_id'] = $this->apiActorId($request);
+
+        $created = Mengineyo::create($validated);
+
+        if ($request->is('api/*')) {
+            return response()->json(['success' => true, 'data' => $created], 201);
+        }
         return redirect()->route('mengineyo.index', ['tab' => 'mapato'])
             ->with('success', 'Mapato mengine yameongezwa kikamilifu!');
     }
@@ -182,18 +277,24 @@ class MengineyoController extends Controller
         ]);
         
         $mengineyo->update($validated);
-        
+
+        if ($request->is('api/*')) {
+            return response()->json(['success' => true, 'data' => $mengineyo->fresh()]);
+        }
         return redirect()->route('mengineyo.index', ['tab' => 'mapato'])
             ->with('success', 'Mapato mengine yamerekebishwa!');
     }
     
-    public function destroyMengineyo($id)
+    public function destroyMengineyo(Request $request, $id)
     {
         $companyId = $this->getCompanyId();
-        
+
         $mengineyo = Mengineyo::where('company_id', $companyId)->findOrFail($id);
         $mengineyo->delete();
-        
+
+        if ($request->is('api/*')) {
+            return response()->json(['success' => true]);
+        }
         return redirect()->route('mengineyo.index', ['tab' => 'mapato'])
             ->with('success', 'Mapato mengine yamefutwa!');
     }
@@ -215,11 +316,14 @@ class MengineyoController extends Controller
         ]);
         
         $validated['company_id'] = $companyId;
-        $validated['mfanyakazi_id'] = Auth::guard('mfanyakazi')->id() ?? Auth::id();
+        $validated['mfanyakazi_id'] = $this->apiActorId($request);
         $validated['status'] = 'completed';
-        
-        Banking::create($validated);
-        
+
+        $created = Banking::create($validated);
+
+        if ($request->is('api/*')) {
+            return response()->json(['success' => true, 'data' => $created], 201);
+        }
         return redirect()->route('mengineyo.index', ['tab' => 'banking'])
             ->with('success', 'Taarifa za benki zimehifadhiwa!');
     }
@@ -238,18 +342,24 @@ class MengineyoController extends Controller
         ]);
         
         $transaction->update($validated);
-        
+
+        if ($request->is('api/*')) {
+            return response()->json(['success' => true, 'data' => $transaction->fresh()]);
+        }
         return redirect()->route('mengineyo.index', ['tab' => 'banking'])
             ->with('success', 'Taarifa za benki zimerekebishwa!');
     }
     
-    public function destroyBanking($id)
+    public function destroyBanking(Request $request, $id)
     {
         $companyId = $this->getCompanyId();
-        
+
         $transaction = Banking::where('company_id', $companyId)->findOrFail($id);
         $transaction->delete();
-        
+
+        if ($request->is('api/*')) {
+            return response()->json(['success' => true]);
+        }
         return redirect()->route('mengineyo.index', ['tab' => 'banking'])
             ->with('success', 'Taarifa za benki zimefutwa!');
     }

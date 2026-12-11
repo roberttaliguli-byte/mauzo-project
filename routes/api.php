@@ -14,6 +14,10 @@ use App\Http\Controllers\Api\DebtsApiController;
 use App\Http\Controllers\Api\ProductsApiController;
 use App\Http\Controllers\Api\ShiftApiController;
 use App\Http\Controllers\Api\BranchesApiController;
+use App\Http\Controllers\Api\AppVersionApiController;
+use App\Http\Controllers\MengineyoController;
+use App\Http\Controllers\UzalishajiController;
+use App\Http\Controllers\StockTakeController;
 // use App\Http\Controllers\Api\CatalogApiController; // ← removed (no longer used)
 
 /*
@@ -58,6 +62,10 @@ Route::get('/package-info', function () {
 
 Route::post('/login', [AuthApiController::class, 'login']);
 
+// Public app-release info for the in-app updater (same data as the
+// deployed downloads/mauzosheet-update.json manifest).
+Route::get('/app/version', [AppVersionApiController::class, 'show'])->middleware('throttle:60,1');
+
 /*
 |--------------------------------------------------------------------------
 | Authenticated (Sanctum)
@@ -66,7 +74,11 @@ Route::post('/login', [AuthApiController::class, 'login']);
 
 Route::middleware(['auth:sanctum', 'branch.resolve'])->group(function () {
     Route::apiResource('masaplaya', \App\Http\Controllers\MasaplayaController::class)
-        ->except(['show'])->names('api.masaplaya');
+        ->names('api.masaplaya');
+
+    // Boss-only: publish an app-release manifest (APK binaries are
+    // deployed by the release pipeline, not through this endpoint).
+    Route::post('/app/version/publish', [AppVersionApiController::class, 'publish'])->middleware('throttle:10,1');
 
 
     // ── Auth ────────────────────────────────────────────────
@@ -115,8 +127,12 @@ Route::middleware(['auth:sanctum', 'branch.resolve'])->group(function () {
     Route::prefix('bidhaa')->group(function () {
         Route::get('/',          [ProductsApiController::class, 'index']);
         Route::post('/',         [ProductsApiController::class, 'store']);
+        Route::get('/import-template', [ProductsApiController::class, 'importTemplate']);
+        Route::get('/catalogue-link',  [ProductsApiController::class, 'catalogueLink']);
         Route::get('/{id}',      [ProductsApiController::class, 'show'])
             ->whereNumber('id');
+        Route::patch('/{id}/quick-update', [ProductsApiController::class, 'quickUpdate'])->whereNumber('id');
+        Route::put('/{id}/quick-update',   [ProductsApiController::class, 'quickUpdate'])->whereNumber('id');
         Route::put('/{id}',      [ProductsApiController::class, 'update'])
             ->whereNumber('id');
         Route::delete('/{id}',   [ProductsApiController::class, 'destroy'])
@@ -197,12 +213,56 @@ Route::middleware(['auth:sanctum', 'branch.resolve'])->group(function () {
         Route::get('/{id}',    [PurchasesApiController::class, 'show'])->whereNumber('id');
         Route::put('/{id}',    [PurchasesApiController::class, 'update'])->whereNumber('id');
         Route::delete('/{id}', [PurchasesApiController::class, 'destroy'])->whereNumber('id');
+        Route::post('/{id}/payment', [PurchasesApiController::class, 'recordPayment'])->whereNumber('id');
 
         Route::get('/drafts',                [PurchasesApiController::class, 'listDrafts']);
         Route::post('/drafts',               [PurchasesApiController::class, 'saveDraft']);
         Route::get('/drafts/{token}',        [PurchasesApiController::class, 'loadDraft']);
         Route::delete('/drafts/{token}',     [PurchasesApiController::class, 'deleteDraft']);
         Route::post('/drafts/{token}/finalize', [PurchasesApiController::class, 'finalizeDraft']);
+    });
+
+    // ── Mengineyo (mapato mengine + banking) ───────────────
+    Route::prefix('mengineyo')->group(function () {
+        Route::get('/',              [MengineyoController::class, 'index']);
+        Route::post('/',             [MengineyoController::class, 'storeMengineyo']);
+        Route::put('/{id}',          [MengineyoController::class, 'updateMengineyo'])->whereNumber('id');
+        Route::delete('/{id}',       [MengineyoController::class, 'destroyMengineyo'])->whereNumber('id');
+        Route::get('/banking',       [MengineyoController::class, 'index']);
+        Route::post('/banking',      [MengineyoController::class, 'storeBanking']);
+        Route::put('/banking/{id}',  [MengineyoController::class, 'updateBanking'])->whereNumber('id');
+        Route::delete('/banking/{id}', [MengineyoController::class, 'destroyBanking'])->whereNumber('id');
+    });
+
+    // ── Uzalisha (production, boss only — mirrors web) ──────
+    Route::prefix('uzalishaji')->group(function () {
+        Route::get('/',              [UzalishajiController::class, 'index']);
+        Route::post('/',             [UzalishajiController::class, 'store']);
+        Route::get('/reports',       [UzalishajiController::class, 'reports']);
+        Route::get('/{id}',          [UzalishajiController::class, 'show'])->whereNumber('id');
+        Route::get('/{id}/summary',  [UzalishajiController::class, 'getSummary'])->whereNumber('id');
+        Route::put('/{id}',          [UzalishajiController::class, 'update'])->whereNumber('id');
+        Route::delete('/{id}',       [UzalishajiController::class, 'destroy'])->whereNumber('id');
+        Route::post('/{id}/complete',  [UzalishajiController::class, 'complete'])->whereNumber('id');
+        Route::post('/{id}/duplicate', [UzalishajiController::class, 'duplicate'])->whereNumber('id');
+    });
+
+    // ── Stock taking ────────────────────────────────────────
+    Route::prefix('stocktake')->group(function () {
+        Route::get('/',              [StockTakeController::class, 'index']);
+        Route::post('/',             [StockTakeController::class, 'start']);
+        Route::get('/{id}',          [StockTakeController::class, 'show'])->whereNumber('id');
+        Route::get('/{id}/items',    [StockTakeController::class, 'items'])->whereNumber('id');
+        Route::get('/{id}/counts',   [StockTakeController::class, 'counts'])->whereNumber('id');
+        Route::post('/{id}/items/{itemId}/count', [StockTakeController::class, 'count'])->whereNumber('id')->whereNumber('itemId');
+        Route::post('/{id}/sync',    [StockTakeController::class, 'sync'])->whereNumber('id');
+        Route::post('/{id}/unmatched', [StockTakeController::class, 'storeUnmatched'])->whereNumber('id');
+        Route::delete('/{id}/unmatched/{rowId}', [StockTakeController::class, 'destroyUnmatched'])->whereNumber('id')->whereNumber('rowId');
+        Route::get('/{id}/report',   [StockTakeController::class, 'report'])->whereNumber('id');
+        Route::post('/{id}/resolve', [StockTakeController::class, 'resolve'])->whereNumber('id');
+        Route::post('/{id}/close',   [StockTakeController::class, 'close'])->whereNumber('id');
+        Route::post('/{id}/apply-stock', [StockTakeController::class, 'applyStock'])->whereNumber('id');
+        Route::post('/{id}/cancel',  [StockTakeController::class, 'cancel'])->whereNumber('id');
     });
 
     // ── Debts (madeni) ──────────────────────────────────────
