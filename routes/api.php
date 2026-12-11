@@ -18,6 +18,7 @@ use App\Http\Controllers\Api\AppVersionApiController;
 use App\Http\Controllers\MengineyoController;
 use App\Http\Controllers\UzalishajiController;
 use App\Http\Controllers\StockTakeController;
+use App\Http\Controllers\UserReportController;
 // use App\Http\Controllers\Api\CatalogApiController; // ← removed (no longer used)
 
 /*
@@ -204,6 +205,9 @@ Route::middleware(['auth:sanctum', 'branch.resolve'])->group(function () {
         Route::get('/historia',    [ReportsApiController::class, 'historia']);
         Route::get('/wauzaji',     [ReportsApiController::class, 'wauzaji']);
         Route::get('/user-report', [ReportsApiController::class, 'userReport']);
+        // Business report generator (Ripoti za Biashara) — same controller
+        // and calculations as the web user.reports.generate endpoint.
+        Route::post('/business-report', [UserReportController::class, 'generate']);
     });
 
     // ── Purchases (manunuzi) ────────────────────────────────

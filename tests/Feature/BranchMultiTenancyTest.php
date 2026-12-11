@@ -927,6 +927,39 @@ private function kopeshaPayload(int $productId, array $extra = []): array
         $this->assertSame(1, (int) DB::table('madenis')->where('bidhaa_id', $productId)->count());
     }
 
+    public function test_business_report_sales_and_manunuzi_types(): void
+    {
+        $sales = $this->withBranch($this->bossToken, $this->defaultBranch->id)
+            ->postJson('/api/uchambuzi/business-report', [
+                'report_type' => 'sales',
+                'date_range' => 'custom',
+                'from' => '2020-01-01',
+                'to' => '2030-01-01',
+            ]);
+        $sales->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('data.reportType', 'sales');
+        $this->assertGreaterThanOrEqual(3000, (float) $sales->json('data.totalSales'));
+
+        $productId = $this->createProduct($this->bossToken, $this->defaultBranch->id, 'Ripoti Bidhaa', 5);
+        $this->withBranch($this->bossToken, $this->defaultBranch->id)
+            ->postJson('/api/manunuzi', [
+                'bidhaa_id' => $productId, 'idadi' => 2, 'bei_nunua' => 1000,
+                'bei_kuuza' => 1500, 'bei_type' => 'rejareja',
+            ])->assertOk();
+
+        $purchases = $this->withBranch($this->bossToken, $this->defaultBranch->id)
+            ->postJson('/api/uchambuzi/business-report', [
+                'report_type' => 'manunuzi',
+                'date_range' => 'custom',
+                'from' => '2020-01-01',
+                'to' => '2030-01-01',
+            ]);
+        $purchases->assertOk()
+            ->assertJsonPath('data.reportType', 'manunuzi');
+        $this->assertGreaterThan(0, (float) $purchases->json('data.totalCost'));
+    }
+
     private function createMobileModuleTables(): void
     {
         // The base fixtures only stub uzalishajis/stock tables; recreate

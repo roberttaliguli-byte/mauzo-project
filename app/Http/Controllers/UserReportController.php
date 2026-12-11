@@ -20,6 +20,12 @@ class UserReportController extends Controller
      */
     private function getAuthenticatedUser()
     {
+        if (request()->is('api/*')) {
+            $actor = request()->user();
+            abort_unless($actor && $actor->company_id, 403, 'Unauthorized - Please login first');
+            return $actor;
+        }
+
         if (Auth::guard('mfanyakazi')->check()) {
             return Auth::guard('mfanyakazi')->user();
         }
