@@ -12,8 +12,8 @@
 */
 
 return [
-    'latest_version' => env('APP_UPDATE_LATEST_VERSION', '1.0.7'),
-    'latest_build' => (int) env('APP_UPDATE_LATEST_BUILD', 7),
+    'latest_version' => env('APP_UPDATE_LATEST_VERSION', '1.0.8'),
+    'latest_build' => (int) env('APP_UPDATE_LATEST_BUILD', 8),
     'min_supported_build' => (int) env('APP_UPDATE_MIN_BUILD', 1),
     'mandatory' => (bool) env('APP_UPDATE_MANDATORY', false),
     'apk_sha256' => env('APP_UPDATE_APK_SHA256', ''),
