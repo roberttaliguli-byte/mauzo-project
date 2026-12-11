@@ -132,6 +132,48 @@ class BranchMultiTenancyTest extends TestCase
 
     /* ─────────────────── tests ─────────────────── */
 
+    public function test_supplier_crud_uses_branch_and_company_context(): void
+    {
+        Schema::create('histories', function (Blueprint $table) {
+            $table->id();
+            $table->string('user');
+            $table->string('action');
+            $table->text('details')->nullable();
+            $table->timestamps();
+        });
+        $other = $this->createBranchB();
+        $branch = $this->defaultBranch->id;
+        $this->withBranch($this->bossToken, $branch)->postJson('/api/masaplaya', [
+            'jina' => 'Supplier A', 'company_id' => 999,
+        ])->assertCreated();
+        $id = $this->withBranch($this->bossToken, $branch)
+            ->getJson('/api/masaplaya?search=Supplier')->assertOk()
+            ->assertJsonPath('total', 1)->json('data.0.id');
+        $this->withBranch($this->bossToken, $other->id)
+            ->getJson('/api/masaplaya')->assertOk()->assertJsonPath('total', 0);
+        $this->withBranch($this->bossToken, $branch)
+            ->putJson("/api/masaplaya/{$id}", ['jina' => 'Supplier B'])->assertOk();
+        $this->assertDatabaseHas('masaplayas', ['id' => $id, 'jina' => 'Supplier B', 'company_id' => $this->company->id]);
+        $this->withBranch($this->bossToken, $branch)
+            ->deleteJson("/api/masaplaya/{$id}")->assertOk();
+        $this->assertDatabaseMissing('masaplayas', ['id' => $id]);
+        $this->assertDatabaseCount('histories', 3);
+    }
+
+    public function test_product_search_matches_terms_across_fields_within_the_branch(): void
+    {
+        $branchB = $this->createBranchB();
+        $this->createProduct($this->bossToken, $branchB->id, 'Sukari', 10);
+        $item = $this->createProduct($this->bossToken, $this->defaultBranch->id, 'Sukari', 20);
+        DB::table('bidhaas')->where('jina', 'Sukari')->update(['kipimo' => '1kg']);
+
+        $this->withBranch($this->bossToken, $this->defaultBranch->id)
+            ->getJson('/api/bidhaa?search=SUKA%20%20%201kg&per_page=1')
+            ->assertOk()
+            ->assertJsonPath('meta.total', 1)
+            ->assertJsonPath('data.0.id', $item);
+    }
+
     public function test_migration_backfills_default_branch_and_existing_employee(): void
     {
         $this->assertTrue($this->defaultBranch->is_default);

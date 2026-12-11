@@ -35,12 +35,13 @@ class ProductsApiController extends Controller
 
         $query = Bidhaa::where('company_id', $companyId);
 
-        if ($search !== '') {
-            $query->where(function ($q) use ($search) {
-                $q->where('jina', 'like', "%{$search}%")
-                  ->orWhere('aina', 'like', "%{$search}%")
-                  ->orWhere('kipimo', 'like', "%{$search}%")
-                  ->orWhere('barcode', 'like', "%{$search}%");
+        foreach (preg_split('/\s+/u', $search, -1, PREG_SPLIT_NO_EMPTY) as $term) {
+            $query->where(function ($q) use ($term) {
+                $pattern = "%{$term}%";
+                $q->where('jina', 'like', $pattern)
+                  ->orWhere('aina', 'like', $pattern)
+                  ->orWhere('kipimo', 'like', $pattern)
+                  ->orWhere('barcode', 'like', $pattern);
             });
         }
 
@@ -54,7 +55,7 @@ class ProductsApiController extends Controller
             $query->whereNotNull('expiry')->where('expiry', '<', now());
         }
 
-        $paginator = $query->orderBy('jina')->paginate($perPage);
+        $paginator = $query->orderBy('jina')->orderBy('id')->paginate($perPage);
 
         return response()->json([
             'success' => true,

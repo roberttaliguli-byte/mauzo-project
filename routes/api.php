@@ -65,6 +65,9 @@ Route::post('/login', [AuthApiController::class, 'login']);
 */
 
 Route::middleware(['auth:sanctum', 'branch.resolve'])->group(function () {
+    Route::apiResource('masaplaya', \App\Http\Controllers\MasaplayaController::class)
+        ->except(['show'])->names('api.masaplaya');
+
 
     // ── Auth ────────────────────────────────────────────────
     Route::post('/logout', [AuthApiController::class, 'logout']);

@@ -6,6 +6,7 @@ use Illuminate\Http\Request;
 use App\Models\Masaplaya;
 use App\Models\History;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 
 class MasaplayaController extends Controller
 {
@@ -14,6 +15,12 @@ class MasaplayaController extends Controller
      */
     private function getAuthenticatedUser()
     {
+        if (request()->is('api/*')) {
+            $actor = request()->user();
+            abort_unless($actor && $actor->company_id, 403);
+            return $actor;
+        }
+
         if (Auth::guard('mfanyakazi')->check()) {
             return Auth::guard('mfanyakazi')->user();
         }
@@ -46,13 +53,23 @@ class MasaplayaController extends Controller
     /**
      * Display list of all masaplaya (suppliers)
      */
-    public function index()
+    public function index(Request $request)
     {
         $company = $this->getCompany();
 
-        $masaplaya = Masaplaya::where('company_id', $company->id)
-            ->latest()
-            ->get();
+        $query = Masaplaya::where('company_id', $company->id)->latest()->orderByDesc('id');
+        if ($request->is('api/*')) {
+            $search = trim((string) $request->query('search', ''));
+            if ($search !== '') {
+                $query->where(function ($q) use ($search) {
+                    $q->where('jina', 'like', "%{$search}%")
+                      ->orWhere('simu', 'like', "%{$search}%")
+                      ->orWhere('barua_pepe', 'like', "%{$search}%");
+                });
+            }
+            return response()->json($query->paginate(30));
+        }
+        $masaplaya = $query->get();
 
         return view('masaplaya.index', compact('masaplaya'));
     }
@@ -62,7 +79,7 @@ class MasaplayaController extends Controller
      */
     public function store(Request $request)
     {
-        $request->validate([
+        $validated = $request->validate([
             'jina' => 'required|string|max:255',
             'simu' => 'nullable|string|max:20',
             'barua_pepe' => 'nullable|email|max:255',
@@ -73,14 +90,19 @@ class MasaplayaController extends Controller
 
         $company = $this->getCompany();
 
-        $masaplaya = $company->masaplaya()->create($request->all());
+        DB::transaction(function () use ($company, $validated) {
+            $masaplaya = $company->masaplaya()->create($validated);
 
-        History::create([
-            'user'    => $this->getUserName(),
-            'action'  => 'Ameongeza Masaplaya',
-            'details' => "Masaplaya mpya: {$masaplaya->jina}, Simu: {$masaplaya->simu}",
-        ]);
+            History::forceCreate([
+                'user'    => $this->getUserName(),
+                'action'  => 'Ameongeza Masaplaya',
+                'details' => "Masaplaya mpya: {$masaplaya->jina}, Simu: {$masaplaya->simu}",
+            ]);
+        });
 
+        if (request()->is('api/*')) {
+            return response()->json(['success' => true], 201);
+        }
         return redirect()->route('masaplaya.index')->with('success', 'Masaplaya ameongezwa kikamilifu!');
     }
 
@@ -91,11 +113,11 @@ class MasaplayaController extends Controller
     {
         $companyId = $this->getCompany()->id;
         
-        if ($masaplaya->company_id !== $companyId) {
+        if (!Masaplaya::where('company_id', $companyId)->whereKey($masaplaya->id)->exists()) {
             abort(403, 'Huna ruhusa ya kubadilisha msambazaji huyu.');
         }
 
-        $request->validate([
+        $validated = $request->validate([
             'jina' => 'required|string|max:255',
             'simu' => 'nullable|string|max:20',
             'barua_pepe' => 'nullable|email|max:255',
@@ -104,14 +126,19 @@ class MasaplayaController extends Controller
             'maelezo' => 'nullable|string',
         ]);
 
-        $masaplaya->update($request->all());
+        DB::transaction(function () use ($masaplaya, $validated) {
+            $masaplaya->update($validated);
 
-        History::create([
-            'user'    => $this->getUserName(),
-            'action'  => 'Amebadilisha Masaplaya',
-            'details' => "Masaplaya: {$masaplaya->jina} amebadilishwa.",
-        ]);
+            History::forceCreate([
+                'user'    => $this->getUserName(),
+                'action'  => 'Amebadilisha Masaplaya',
+                'details' => "Masaplaya: {$masaplaya->jina} amebadilishwa.",
+            ]);
+        });
 
+        if (request()->is('api/*')) {
+            return response()->json(['success' => true], 200);
+        }
         return redirect()->route('masaplaya.index')->with('success', 'Taarifa zimebadilishwa kikamilifu!');
     }
 
@@ -122,19 +149,24 @@ class MasaplayaController extends Controller
     {
         $companyId = $this->getCompany()->id;
         
-        if ($masaplaya->company_id !== $companyId) {
+        if (!Masaplaya::where('company_id', $companyId)->whereKey($masaplaya->id)->exists()) {
             abort(403, 'Huna ruhusa ya kufuta msambazaji huyu.');
         }
 
-        $name = $masaplaya->jina;
-        $masaplaya->delete();
+        DB::transaction(function () use ($masaplaya) {
+            $name = $masaplaya->jina;
+            $masaplaya->delete();
 
-        History::create([
-            'user'    => $this->getUserName(),
-            'action'  => 'Amefuta Masaplaya',
-            'details' => "Masaplaya: {$name}",
-        ]);
+            History::forceCreate([
+                'user'    => $this->getUserName(),
+                'action'  => 'Amefuta Masaplaya',
+                'details' => "Masaplaya: {$name}",
+            ]);
+        });
 
+        if (request()->is('api/*')) {
+            return response()->json(['success' => true], 200);
+        }
         return redirect()->route('masaplaya.index')->with('success', 'Masaplaya amefutwa kikamilifu!');
     }
 }
