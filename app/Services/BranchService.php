@@ -501,6 +501,7 @@ class BranchService
             return [
                 'branches'              => [],
                 'branch_id'             => null,
+                'current_branch'        => null,
                 'default_branch_id'     => null,
                 'can_view_all_branches' => false,
             ];

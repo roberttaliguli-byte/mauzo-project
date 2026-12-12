@@ -283,7 +283,26 @@ class ReportsApiController extends Controller
         }
 
         $companyId = $this->companyId($request);
-        if (!$companyId) return $this->err403();
+        if (!$companyId) {
+            // Platform admin (no company): not an error — just no
+            // company users to show in this own-company view.
+            if ($actor instanceof User) {
+                return response()->json([
+                    'success' => true,
+                    'data'    => [
+                        'summary' => [
+                            'totalUsers'      => 0,
+                            'downloadedApp'   => 0,
+                            'neverDownloaded' => 0,
+                            'onlineNow'       => 0,
+                            'loggedInToday'   => 0,
+                        ],
+                        'users'   => [],
+                    ],
+                ]);
+            }
+            return $this->err403();
+        }
 
         $toCarbon = function ($v) {
             if (!$v) return null;
