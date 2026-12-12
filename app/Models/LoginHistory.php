@@ -16,7 +16,10 @@ class LoginHistory extends Model
         'branch_id',
         'login_at',
         'logout_at',
-        'ip_address'
+        'ip_address',
+        'source',
+        'app_version',
+        'device_name'
     ];
 
     protected $casts = [

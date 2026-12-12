@@ -203,6 +203,7 @@ Route::middleware(['auth:sanctum', 'branch.resolve'])->group(function () {
         Route::get('/mwenendo',    [ReportsApiController::class, 'mwenendo']);
         Route::get('/kampuni',     [ReportsApiController::class, 'kampuni']);
         Route::get('/historia',    [ReportsApiController::class, 'historia']);
+        Route::get('/app-users',   [ReportsApiController::class, 'appUsers']);
         Route::get('/wauzaji',     [ReportsApiController::class, 'wauzaji']);
         Route::get('/user-report', [ReportsApiController::class, 'userReport']);
         // Business report generator (Ripoti za Biashara) — same controller

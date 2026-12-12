@@ -3,10 +3,13 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\LoginHistory;
 use App\Models\User;
 use App\Models\Wafanyakazi;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
 
 class AuthApiController extends Controller
@@ -25,10 +28,13 @@ class AuthApiController extends Controller
     public function login(Request $request)
     {
         $data = $request->validate([
-            'username' => 'required|string',
-            'password' => 'required|string',
-            'guard'    => 'nullable|in:auto,web,mfanyakazi',
+            'username'    => 'required|string',
+            'password'    => 'required|string',
+            'guard'       => 'nullable|in:auto,web,mfanyakazi',
+            'app_version' => 'nullable|string|max:30',
+            'device_name' => 'nullable|string|max:120',
         ]);
+        $data['_ip'] = $request->ip();
 
         $guard = $data['guard'] ?? 'auto';
 
@@ -85,6 +91,8 @@ class AuthApiController extends Controller
             'last_activity_at'=> now(),
             'login_count'     => ($user->login_count ?? 0) + 1,
         ])->save();
+
+        $this->recordMobileLogin($data, $user, false);
 
         $token = $user->createToken('mobile:' . $user->id)->plainTextToken;
 
@@ -151,10 +159,16 @@ class AuthApiController extends Controller
             ]);
         }
 
-        $emp->forceFill([
+        $empUpdate = [
             'last_login_at' => now(),
             'login_count'   => ($emp->login_count ?? 0) + 1,
-        ])->save();
+        ];
+        if (Schema::hasColumn('wafanyakazis', 'last_activity_at')) {
+            $empUpdate['last_activity_at'] = now();
+        }
+        $emp->forceFill($empUpdate)->save();
+
+        $this->recordMobileLogin($data, $emp, true);
 
         $token = $emp->createToken('mobile-emp:' . $emp->id)->plainTextToken;
 
@@ -185,6 +199,37 @@ class AuthApiController extends Controller
                 'can_view_all_branches' => $branchPayload['can_view_all_branches'],
             ],
         ]);
+    }
+
+    /**
+     * Records a mobile-app login in login_histories (source=mobile) so the
+     * boss/admin "Watumiaji wa App" screen can show who downloaded and uses
+     * the app. Web logins already do this via User/Wafanyakazi::recordLogin();
+     * the API login bypassed it, which made app users invisible in historia.
+     * Never fails the login itself — history is best-effort telemetry.
+     */
+    private function recordMobileLogin(array $data, $account, bool $isEmployee): void
+    {
+        try {
+            $attrs = [
+                'company_id' => $account->company_id,
+                'login_at'   => now(),
+                'ip_address' => $data['_ip'] ?? request()->ip(),
+            ];
+            if ($isEmployee) {
+                $attrs['mfanyakazi_id'] = $account->id;
+            } else {
+                $attrs['user_id'] = $account->id;
+            }
+            if (Schema::hasColumn('login_histories', 'source')) {
+                $attrs['source']      = 'mobile';
+                $attrs['app_version'] = $data['app_version'] ?? null;
+                $attrs['device_name'] = $data['device_name'] ?? null;
+            }
+            LoginHistory::create($attrs);
+        } catch (\Throwable $e) {
+            Log::warning('Mobile login history failed: ' . $e->getMessage());
+        }
     }
 
     /**

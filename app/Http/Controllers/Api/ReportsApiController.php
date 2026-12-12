@@ -13,6 +13,7 @@ use App\Models\Wafanyakazi;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 class ReportsApiController extends Controller
 {
@@ -245,6 +246,7 @@ class ReportsApiController extends Controller
                     'loginAt'   => $l->login_at?->toIso8601String(),
                     'logoutAt'  => $l->logout_at?->toIso8601String(),
                     'ipAddress' => $l->ip_address,
+                    'source'    => $l->source ?? 'web',
                 ];
             });
 
@@ -253,6 +255,191 @@ class ReportsApiController extends Controller
             'data'    => [
                 'activities' => $activities,
                 'logins'     => $logins,
+            ],
+        ]);
+    }
+
+    /* ─────────────────────────────────────────────────────────
+     | GET /api/uchambuzi/app-users
+     | Who in MY company has downloaded/used the mobile app?
+     | "Downloaded" = logged in via the app at least once. Evidence:
+     |  - login_histories rows with source='mobile' (new logins), plus
+     |  - legacy Sanctum tokens named mobile:{id} / mobile-emp:{id}
+     |    created by every mobile login before source tracking existed.
+     | Boss/admin (or mfanyakazi with uwezo=mkubwa) only, own company.
+     ───────────────────────────────────────────────────────── */
+    public function appUsers(Request $request)
+    {
+        $actor = $request->user();
+        $bossLike = ($actor instanceof User
+                && in_array(strtolower((string) $actor->role), ['boss', 'admin'], true))
+            || ($actor instanceof Wafanyakazi
+                && strtolower((string) ($actor->uwezo ?? '')) === 'mkubwa');
+        if (!$bossLike) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Sehemu hii ni kwa boss/admin pekee.',
+            ], 403);
+        }
+
+        $companyId = $this->companyId($request);
+        if (!$companyId) return $this->err403();
+
+        $toCarbon = function ($v) {
+            if (!$v) return null;
+            return $v instanceof Carbon ? $v : Carbon::parse($v);
+        };
+        $maxOf = function (...$vals) use ($toCarbon) {
+            $max = null;
+            foreach ($vals as $v) {
+                $c = $toCarbon($v);
+                if ($c && (!$max || $c->gt($max))) $max = $c;
+            }
+            return $max;
+        };
+
+        $bosses    = User::with('preferredBranch')->where('company_id', $companyId)->get();
+        $employees = Wafanyakazi::with(['preferredBranch', 'primaryBranch'])
+            ->where('company_id', $companyId)->get();
+
+        // ── Mobile Sanctum tokens (legacy + current evidence of app use)
+        $tokenAgg = [];
+        $tokenRows = DB::table('personal_access_tokens')
+            ->where(function ($q) use ($bosses, $employees) {
+                $q->where(function ($q2) use ($bosses) {
+                    $q2->where('tokenable_type', User::class)
+                        ->whereIn('tokenable_id', $bosses->pluck('id'))
+                        ->where('name', 'like', 'mobile:%');
+                })->orWhere(function ($q2) use ($employees) {
+                    $q2->where('tokenable_type', Wafanyakazi::class)
+                        ->whereIn('tokenable_id', $employees->pluck('id'))
+                        ->where('name', 'like', 'mobile-emp:%');
+                });
+            })
+            ->get(['tokenable_type', 'tokenable_id', 'created_at', 'last_used_at']);
+        foreach ($tokenRows as $t) {
+            $key = ($t->tokenable_type === Wafanyakazi::class ? 'employee:' : 'boss:') . $t->tokenable_id;
+            $created = $toCarbon($t->created_at);
+            $used    = $toCarbon($t->last_used_at) ?? $created;
+            $a = $tokenAgg[$key] ?? ['count' => 0, 'first' => null, 'lastUsed' => null];
+            $a['count']++;
+            if ($created && (!$a['first'] || $created->lt($a['first']))) $a['first'] = $created;
+            if ($used && (!$a['lastUsed'] || $used->gt($a['lastUsed']))) $a['lastUsed'] = $used;
+            $tokenAgg[$key] = $a;
+        }
+
+        // ── Mobile login_histories (accurate from the source-tracking fix)
+        $histAgg = [];
+        $histLatest = [];
+        if (Schema::hasColumn('login_histories', 'source')) {
+            $aggUsers = LoginHistory::where('company_id', $companyId)
+                ->where('source', 'mobile')->whereNotNull('user_id')
+                ->groupBy('user_id')
+                ->selectRaw('user_id as k, COUNT(*) as c, MIN(login_at) as first_at, MAX(login_at) as last_at')
+                ->get();
+            foreach ($aggUsers as $r) {
+                $histAgg['boss:' . $r->k] = [
+                    'count' => (int) $r->c,
+                    'first' => $toCarbon($r->first_at),
+                    'last'  => $toCarbon($r->last_at),
+                ];
+            }
+            $aggEmps = LoginHistory::where('company_id', $companyId)
+                ->where('source', 'mobile')->whereNotNull('mfanyakazi_id')
+                ->groupBy('mfanyakazi_id')
+                ->selectRaw('mfanyakazi_id as k, COUNT(*) as c, MIN(login_at) as first_at, MAX(login_at) as last_at')
+                ->get();
+            foreach ($aggEmps as $r) {
+                $histAgg['employee:' . $r->k] = [
+                    'count' => (int) $r->c,
+                    'first' => $toCarbon($r->first_at),
+                    'last'  => $toCarbon($r->last_at),
+                ];
+            }
+            $recent = LoginHistory::where('company_id', $companyId)
+                ->where('source', 'mobile')
+                ->orderByDesc('login_at')->limit(500)
+                ->get(['user_id', 'mfanyakazi_id', 'app_version', 'device_name']);
+            foreach ($recent as $r) {
+                $key = $r->mfanyakazi_id ? 'employee:' . $r->mfanyakazi_id : 'boss:' . $r->user_id;
+                if (!isset($histLatest[$key])) {
+                    $histLatest[$key] = [
+                        'appVersion'  => $r->app_version,
+                        'deviceName'  => $r->device_name,
+                    ];
+                }
+            }
+        }
+
+        $onlineCutoff = Carbon::now()->subMinutes(10);
+        $today = Carbon::today();
+
+        $build = function (string $type, int $id, ?string $name, ?string $username, ?string $role, ?string $uwezo, ?string $branchName, $lastLoginAt, $lastActivityAt, $loginCount) use ($tokenAgg, $histAgg, $histLatest, $maxOf, $toCarbon, $onlineCutoff) {
+            $key = $type . ':' . $id;
+            $tok = $tokenAgg[$key] ?? null;
+            $his = $histAgg[$key] ?? null;
+            $hasApp = $tok !== null || $his !== null;
+            $firstApp = $his['first'] ?? ($tok['first'] ?? null);
+            $lastApp  = $his['last'] ?? ($tok['lastUsed'] ?? null);
+            $appCount = $his['count'] ?? ($tok['count'] ?? 0);
+            $latest   = $histLatest[$key] ?? ['appVersion' => null, 'deviceName' => null];
+            $lastActivity = $maxOf($lastActivityAt, $tok['lastUsed'] ?? null, $lastLoginAt);
+
+            return [
+                'id'              => $id,
+                'type'            => $type,
+                'name'            => $name ?: $username ?: 'Mtumiaji',
+                'username'        => $username,
+                'role'            => $role,
+                'uwezo'           => $uwezo,
+                'branchName'      => $branchName,
+                'hasApp'          => $hasApp,
+                'firstAppLoginAt' => $firstApp?->toIso8601String(),
+                'lastAppLoginAt'  => $lastApp?->toIso8601String(),
+                'appLoginCount'   => (int) $appCount,
+                'lastLoginAt'     => $toCarbon($lastLoginAt)?->toIso8601String(),
+                'loginCount'      => (int) ($loginCount ?? 0),
+                'lastActivityAt'  => $lastActivity?->toIso8601String(),
+                'isOnline'        => $lastActivity !== null && $lastActivity->gt($onlineCutoff),
+                'appVersion'      => $latest['appVersion'],
+                'deviceName'      => $latest['deviceName'],
+            ];
+        };
+
+        $rows = [];
+        foreach ($bosses as $u) {
+            $rows[] = $build('boss', (int) $u->id, $u->name, $u->username, $u->role, null,
+                $u->preferredBranch?->name, $u->last_login_at, $u->last_activity_at ?? null, $u->login_count ?? 0);
+        }
+        foreach ($employees as $e) {
+            $branch = $e->preferredBranch?->name ?? $e->primaryBranch?->name;
+            $rows[] = $build('employee', (int) $e->id, $e->jina, $e->username, $e->role ?? 'mfanyakazi', $e->uwezo,
+                $branch, $e->last_login_at, $e->last_activity_at ?? null, $e->login_count ?? 0);
+        }
+
+        usort($rows, function ($a, $b) {
+            if ($a['hasApp'] !== $b['hasApp']) return $b['hasApp'] <=> $a['hasApp'];
+            if ($a['isOnline'] !== $b['isOnline']) return $b['isOnline'] <=> $a['isOnline'];
+            $c = strcmp((string) ($b['lastLoginAt'] ?? ''), (string) ($a['lastLoginAt'] ?? ''));
+            return $c !== 0 ? $c : strcasecmp($a['name'], $b['name']);
+        });
+
+        $downloaded = count(array_filter($rows, fn ($r) => $r['hasApp']));
+        $summary = [
+            'totalUsers'     => count($rows),
+            'downloadedApp'  => $downloaded,
+            'neverDownloaded' => count($rows) - $downloaded,
+            'onlineNow'      => count(array_filter($rows, fn ($r) => $r['isOnline'])),
+            'loggedInToday'  => count(array_filter($rows, function ($r) use ($today) {
+                return $r['lastLoginAt'] && Carbon::parse($r['lastLoginAt'])->startOfDay()->equalTo($today);
+            })),
+        ];
+
+        return response()->json([
+            'success' => true,
+            'data'    => [
+                'summary' => $summary,
+                'users'   => $rows,
             ],
         ]);
     }
