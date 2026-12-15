@@ -271,7 +271,8 @@ class PushNotificationsTest extends TestCase
             $t->unsignedBigInteger('tokenable_id');
             $t->unsignedBigInteger('company_id')->nullable();
             $t->unsignedBigInteger('branch_id')->nullable();
-            $t->string('token', 2048)->unique();
+            $t->text('token');
+            $t->char('token_hash', 64)->unique();
             $t->string('platform')->nullable();
             $t->string('app_version')->nullable();
             $t->timestamp('last_seen_at')->nullable();

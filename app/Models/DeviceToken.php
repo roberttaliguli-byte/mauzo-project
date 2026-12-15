@@ -17,10 +17,30 @@ class DeviceToken extends Model
         'company_id',
         'branch_id',
         'token',
+        'token_hash',
         'platform',
         'app_version',
         'last_seen_at',
     ];
+
+    protected static function booted(): void
+    {
+        // Keep token_hash (the unique identity) in sync whenever the
+        // raw token is set. Guarded so schemas predating the column
+        // (already-migrated dev databases) keep working.
+        $sync = function (DeviceToken $device) {
+            if (!empty($device->token) && \Illuminate\Support\Facades\Schema::hasColumn('device_tokens', 'token_hash')) {
+                $device->token_hash = hash('sha256', (string) $device->token);
+            }
+        };
+
+        static::creating($sync);
+        static::updating(function (DeviceToken $device) use ($sync) {
+            if ($device->isDirty('token')) {
+                $sync($device);
+            }
+        });
+    }
 
     protected $casts = [
         'last_seen_at' => 'datetime',

@@ -37,18 +37,24 @@ class DevicesApiController extends Controller
 
         $branchId = $this->resolveBranchId($request, $user, $data['branch_id'] ?? null);
 
-        $device = DeviceToken::updateOrCreate(
-            ['token' => $data['token']],
-            [
-                'tokenable_type' => get_class($user),
-                'tokenable_id'   => $user->id,
-                'company_id'     => $user->company_id,
-                'branch_id'      => $branchId,
-                'platform'       => $data['platform'] ?? null,
-                'app_version'    => $data['app_version'] ?? null,
-                'last_seen_at'   => now(),
-            ]
-        );
+        $values = [
+            'tokenable_type' => get_class($user),
+            'tokenable_id'   => $user->id,
+            'company_id'     => $user->company_id,
+            'branch_id'      => $branchId,
+            'token'          => $data['token'],
+            'platform'       => $data['platform'] ?? null,
+            'app_version'    => $data['app_version'] ?? null,
+            'last_seen_at'   => now(),
+        ];
+
+        // Unique identity is the token hash (see migration); fall back
+        // to the raw token on schemas migrated before token_hash existed.
+        $key = \Illuminate\Support\Facades\Schema::hasColumn('device_tokens', 'token_hash')
+            ? ['token_hash' => hash('sha256', $data['token'])]
+            : ['token' => $data['token']];
+
+        $device = DeviceToken::updateOrCreate($key, $values);
 
         return response()->json([
             'success' => true,
