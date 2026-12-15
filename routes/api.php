@@ -5,6 +5,7 @@ use Illuminate\Support\Facades\Auth;
 
 use App\Http\Controllers\Api\AuthApiController;
 use App\Http\Controllers\Api\SalesApiController;
+use App\Http\Controllers\Api\OrdersApiController;
 use App\Http\Controllers\Api\CustomersApiController;
 use App\Http\Controllers\Api\ExpensesApiController;
 use App\Http\Controllers\Api\EmployeesApiController;
@@ -148,6 +149,23 @@ Route::middleware(['auth:sanctum', 'branch.resolve'])->group(function () {
         Route::get('/',       [SalesApiController::class, 'index']);
         Route::post('/',      [SalesApiController::class, 'store']);
         Route::post('/kopesha', [SalesApiController::class, 'storeLoan']);
+        // Kikapu: one customer buying many products in a single
+        // transaction (one shared receipt_no for paid baskets).
+        Route::post('/kikapu', [SalesApiController::class, 'storeKikapu']);
+        Route::post('/kikapu/kopesha', [SalesApiController::class, 'storeKikapuLoan']);
+        // Risiti: full receipt for one receipt_no (single sale,
+        // kikapu basket, or a paid order number).
+        Route::get('/receipt/{receiptNo}', [SalesApiController::class, 'receipt']);
+    });
+
+    // ── Orders (oda: ndani + nje/showcase) ───────────────────
+    Route::prefix('orders')->group(function () {
+        Route::get('/',              [OrdersApiController::class, 'index']);
+        Route::get('/stats',         [OrdersApiController::class, 'stats']);
+        Route::post('/',             [OrdersApiController::class, 'store']);
+        Route::get('/{id}',          [OrdersApiController::class, 'show'])->whereNumber('id');
+        Route::post('/{id}/status',  [OrdersApiController::class, 'updateStatus'])->whereNumber('id');
+        Route::delete('/{id}',       [OrdersApiController::class, 'destroy'])->whereNumber('id');
     });
 
     // ── Customers (wateja) ──────────────────────────────────

@@ -639,6 +639,454 @@ class SalesApiController extends Controller
         }
     }
 
+    /* ─────────────────────────────────────────────────────
+     | POST /api/mauzo/kikapu
+     | Multi-product (kikapu) paid sale — every item becomes a Mauzo
+     | row sharing ONE receipt_no, so the whole basket prints as a
+     | single receipt. Mirrors the web `MauzoController::storeKikapu`
+     | rules (per-item discount caps, shared payment method) but
+     | re-prices every line through pricedSale() like POST /api/mauzo,
+     | and is fully atomic: any failing item rolls back the basket.
+     ───────────────────────────────────────────────────── */
+    public function storeKikapu(Request $request)
+    {
+        $companyId = $this->companyId($request);
+        if (!$companyId) {
+            return $this->noCompanyResponse();
+        }
+
+        $data = $request->validate([
+            'items'                => 'required|array|min:1|max:100',
+            'items.*.bidhaa_id'    => 'required|integer|exists:bidhaas,id',
+            'items.*.idadi'        => 'required|numeric|min:0.01',
+            'items.*.bei'          => 'required|numeric|min:0',
+            'items.*.bei_type'     => 'nullable|in:rejareja,jumla',
+            'items.*.punguzo'      => 'nullable|numeric|min:0',
+            'items.*.punguzo_aina' => 'nullable|in:bidhaa,jumla',
+            'items.*.jumla'        => 'nullable|numeric',
+            'lipa_kwa'             => 'nullable|in:cash,lipa_namba,bank',
+            'lipa_kwa_type'        => 'nullable|string|max:30',
+            'mteja_id'             => 'nullable|integer|exists:mtejas,id',
+            'is_backdate'          => 'nullable|boolean',
+            'backdate'             => 'nullable|date',
+        ]);
+
+        if (!empty($data['mteja_id']) &&
+            !Mteja::where('company_id', $companyId)->whereKey($data['mteja_id'])->exists()) {
+            return $this->jsonError('Mteja haipatikani kwenye kampuni hii.', 404);
+        }
+
+        try {
+            [$method, $type] = $this->paymentType($data);
+        } catch (ValidationException $e) {
+            return response()->json([
+                'success' => false,
+                'message' => collect($e->errors())->flatten()->first(),
+                'errors'  => $e->errors(),
+            ], 422);
+        }
+
+        // Phase 1: resolve + price every line before any write, so a bad
+        // line rejects the whole basket with nothing recorded.
+        $prepared = [];
+        foreach ($data['items'] as $index => $line) {
+            $bidhaa = Bidhaa::where('company_id', $companyId)->find($line['bidhaa_id']);
+            if (!$bidhaa) {
+                return $this->jsonError('Bidhaa haipatikani.', 404);
+            }
+            try {
+                $prepared[] = [
+                    'line'    => $line,
+                    'pricing' => $this->pricedSale($bidhaa, $line),
+                ];
+            } catch (ValidationException $e) {
+                return $this->cartValidationError($e, $index);
+            }
+        }
+
+        $saleDate = $this->saleDate($request);
+        $actor    = $this->actorColumns($request);
+        $receiptNo = null;
+
+        try {
+            return DB::transaction(function () use (
+                $request, $companyId, $prepared, $data, $method, $type,
+                $saleDate, $actor, &$receiptNo
+            ) {
+                $sales         = [];
+                $subtotal      = 0.0;
+                $discountTotal = 0.0;
+                $total         = 0.0;
+
+                foreach ($prepared as $index => $entry) {
+                    // Re-fetch under lock so duplicate lines for the same
+                    // product are charged against the remaining stock.
+                    $bidhaa = Bidhaa::where('company_id', $companyId)
+                        ->lockForUpdate()
+                        ->find($entry['line']['bidhaa_id']);
+                    if (!$bidhaa) {
+                        throw new \RuntimeException('Bidhaa haipatikani.');
+                    }
+                    try {
+                        $pricing = $this->pricedSale($bidhaa, $entry['line']);
+                    } catch (ValidationException $e) {
+                        throw $this->prefixedCartException($e, $index);
+                    }
+
+                    if ($receiptNo === null) {
+                        $receiptNo = $this->nextReceiptNo($companyId, $bidhaa->branch_id);
+                    }
+
+                    $bidhaa->decrement('idadi', $pricing['quantity']);
+
+                    $mauzo = new Mauzo();
+                    $mauzo->company_id    = $companyId;
+                    $mauzo->branch_id     = $bidhaa->branch_id;
+                    $mauzo->receipt_no    = $receiptNo;
+                    $mauzo->bidhaa_id     = $bidhaa->id;
+                    $mauzo->idadi         = $pricing['quantity'];
+                    $mauzo->bei           = $pricing['price'];
+                    $mauzo->bei_type_used = $pricing['price_type'];
+                    $mauzo->punguzo       = $pricing['discount'];
+                    $mauzo->punguzo_aina  = $pricing['discount_type'];
+                    $mauzo->jumla         = $pricing['total'];
+                    $mauzo->lipa_kwa      = $method;
+                    $mauzo->lipa_kwa_type = $type;
+                    $mauzo->mteja_id      = $data['mteja_id'] ?? null;
+                    $mauzo->sale_date     = $saleDate;
+                    $mauzo->created_at    = $saleDate;
+                    $mauzo->updated_at    = $saleDate;
+                    $mauzo->user_id       = $actor['user_id'];
+                    $mauzo->mfanyakazi_id = $actor['mfanyakazi_id'];
+                    $mauzo->save();
+
+                    try {
+                        ActivityHelper::logSale($mauzo, $bidhaa->jina, $mauzo->jumla);
+                    } catch (\Throwable $e) {
+                        \Log::warning('Kikapu sale activity log failed: ' . $e->getMessage());
+                    }
+
+                    $mauzo->load('bidhaa:id,jina,aina,kipimo,bei_nunua');
+                    $sales[] = $mauzo;
+
+                    $subtotal += $pricing['price'] * $pricing['quantity'];
+                    $discountTotal += $pricing['discount_type'] === 'bidhaa'
+                        ? $pricing['discount'] * $pricing['quantity']
+                        : $pricing['discount'];
+                    $total += $pricing['total'];
+                }
+
+                $canSeeProfit = $this->canSeeProfit($request);
+
+                return response()->json([
+                    'success'    => true,
+                    'message'    => 'Mauzo ya kikapu yamerekodiwa kikamilifu!',
+                    'notification' => 'Kikapu kimefanikiwa!',
+                    'receipt_no' => $receiptNo,
+                    'data'       => [
+                        'receipt_no'    => $receiptNo,
+                        'items'         => collect($sales)
+                            ->map(fn (Mauzo $sale) => $this->salePayload($sale, $canSeeProfit))
+                            ->values(),
+                        'subtotal'      => round($subtotal, 2),
+                        'discount'      => round($discountTotal, 2),
+                        'total'         => round($total, 2),
+                        'item_count'    => count($sales),
+                        'lipa_kwa'      => $method,
+                        'lipa_kwa_type' => $type,
+                        'lipa_kwa_name' => $sales[0]->lipa_kwa_name ?? null,
+                    ],
+                ]);
+            });
+        } catch (ValidationException $e) {
+            return response()->json([
+                'success' => false,
+                'message' => collect($e->errors())->flatten()->first(),
+                'errors'  => $e->errors(),
+            ], 422);
+        } catch (\Throwable $e) {
+            Log::error('Kikapu sale failed', [
+                'company_id' => $companyId,
+                'trace'      => $e->getTraceAsString(),
+                'error'      => $e->getMessage(),
+            ]);
+            $reason = Str::limit(trim(preg_replace('/\s+/', ' ', $e->getMessage())), 160);
+            return $this->jsonError('Imeshindikana kuhifadhi mauzo ya kikapu: ' . $reason, 500);
+        }
+    }
+
+    /* ─────────────────────────────────────────────────────
+     | POST /api/mauzo/kikapu/kopesha
+     | Multi-product credit sale: one Madeni per item (exactly like
+     | web storeKikapuLoan), one borrower, one due date. No Mauzo
+     | rows are created, mirroring the single-item kopesha API.
+     ───────────────────────────────────────────────────── */
+    public function storeKikapuLoan(Request $request)
+    {
+        $companyId = $this->companyId($request);
+        if (!$companyId) {
+            return $this->noCompanyResponse();
+        }
+
+        $request->merge([
+            'jina_mkopaji' => trim((string) $request->input('jina_mkopaji', '')),
+            'simu'         => trim((string) $request->input('simu', '')),
+        ]);
+
+        $data = $request->validate([
+            'items'                => 'required|array|min:1|max:100',
+            'items.*.bidhaa_id'    => 'required|integer|exists:bidhaas,id',
+            'items.*.idadi'        => 'required|numeric|min:0.01',
+            'items.*.bei'          => 'required|numeric|min:0',
+            'items.*.bei_type'     => 'nullable|in:rejareja,jumla',
+            'items.*.punguzo'      => 'nullable|numeric|min:0',
+            'items.*.punguzo_aina' => 'nullable|in:bidhaa,jumla',
+            'items.*.jumla'        => 'nullable|numeric',
+            'jina_mkopaji'         => 'required|string|max:255',
+            'simu'                 => 'required|string|max:50',
+            'tarehe_malipo'        => 'nullable|date',
+            'mteja_id'             => 'nullable|integer|exists:mtejas,id',
+            'is_backdate'          => 'nullable|boolean',
+            'backdate'             => 'nullable|date',
+        ]);
+
+        if (!empty($data['mteja_id']) &&
+            !Mteja::where('company_id', $companyId)->find($data['mteja_id'])) {
+            return $this->jsonError('Mteja haipatikani katika tawi hili.', 404);
+        }
+
+        $prepared = [];
+        foreach ($data['items'] as $index => $line) {
+            $bidhaa = Bidhaa::where('company_id', $companyId)->find($line['bidhaa_id']);
+            if (!$bidhaa) {
+                return $this->jsonError('Bidhaa haipatikani.', 404);
+            }
+            try {
+                $prepared[] = [
+                    'line'    => $line,
+                    'pricing' => $this->pricedSale($bidhaa, $line),
+                ];
+            } catch (ValidationException $e) {
+                return $this->cartValidationError($e, $index);
+            }
+        }
+
+        $saleDate = $this->saleDate($request);
+        $dueDate  = $request->filled('tarehe_malipo')
+            ? $request->input('tarehe_malipo')
+            : now()->addDays(7)->toDateString();
+        $actor = $this->actorColumns($request);
+
+        try {
+            return DB::transaction(function () use (
+                $companyId, $prepared, $data, $saleDate, $dueDate, $actor
+            ) {
+                $debts = [];
+                $total = 0.0;
+                $mtejaId = $data['mteja_id'] ?? null;
+
+                foreach ($prepared as $index => $entry) {
+                    $bidhaa = Bidhaa::where('company_id', $companyId)
+                        ->lockForUpdate()
+                        ->find($entry['line']['bidhaa_id']);
+                    if (!$bidhaa) {
+                        throw new \RuntimeException('Bidhaa haipatikani.');
+                    }
+                    try {
+                        $pricing = $this->pricedSale($bidhaa, $entry['line']);
+                    } catch (ValidationException $e) {
+                        throw $this->prefixedCartException($e, $index);
+                    }
+
+                    $bidhaa->decrement('idadi', $pricing['quantity']);
+
+                    if (!$mtejaId) {
+                        // Same firstOrCreate lookup as the single kopesha.
+                        $lookup = [
+                            'company_id' => $companyId,
+                            'jina'       => $data['jina_mkopaji'],
+                            'simu'       => $data['simu'],
+                        ];
+                        if (Schema::hasColumn('mtejas', 'branch_id')) {
+                            $lookup['branch_id'] = $bidhaa->branch_id;
+                        }
+                        $mtejaId = Mteja::firstOrCreate($lookup)->id;
+                    }
+
+                    $deniData = [
+                        'company_id'    => $companyId,
+                        'bidhaa_id'     => $bidhaa->id,
+                        'mteja_id'      => $mtejaId,
+                        'idadi'         => $pricing['quantity'],
+                        'bei'           => $pricing['price'],
+                        'jumla'         => $pricing['total'],
+                        'punguzo'       => $pricing['discount'],
+                        'punguzo_aina'  => $pricing['discount_type'],
+                        'baki'          => $pricing['total'],
+                        'jina_mkopaji'  => $data['jina_mkopaji'],
+                        'simu'          => $data['simu'],
+                        'tarehe_malipo' => $dueDate,
+                        'user_id'       => $actor['user_id'],
+                        'mfanyakazi_id' => $actor['mfanyakazi_id'],
+                    ];
+                    if (Schema::hasColumn('madenis', 'branch_id')) {
+                        $deniData['branch_id'] = $bidhaa->branch_id;
+                    }
+                    $deniData = array_intersect_key(
+                        $deniData,
+                        array_flip(Schema::getColumnListing('madenis'))
+                    );
+                    $deni = Madeni::create($deniData);
+
+                    if (!$saleDate->isSameSecond(now())) {
+                        $deni->created_at = $saleDate;
+                        $deni->updated_at = $saleDate;
+                        $deni->save();
+                    }
+
+                    $debts[] = $deni;
+                    $total  += $pricing['total'];
+                }
+
+                return response()->json([
+                    'success'    => true,
+                    'message'    => 'Bidhaa zimekopeshwa kwa mafanikio!',
+                    'notification' => 'Mikopo imefanikiwa!',
+                    'data'       => [
+                        'debts'      => $debts,
+                        'total'      => round($total, 2),
+                        'item_count' => count($debts),
+                        'mteja_id'   => $mtejaId,
+                        'jina_mkopaji' => $data['jina_mkopaji'],
+                        'simu'       => $data['simu'],
+                        'tarehe_malipo' => $dueDate,
+                    ],
+                ]);
+            });
+        } catch (ValidationException $e) {
+            return response()->json([
+                'success' => false,
+                'message' => collect($e->errors())->flatten()->first(),
+                'errors'  => $e->errors(),
+            ], 422);
+        } catch (\Throwable $e) {
+            Log::error('Kikapu loan failed', [
+                'company_id' => $companyId,
+                'trace'      => $e->getTraceAsString(),
+                'error'      => $e->getMessage(),
+            ]);
+            $reason = Str::limit(trim(preg_replace('/\s+/', ' ', $e->getMessage())), 160);
+            return $this->jsonError('Imeshindikana kuhifadhi deni la kikapu: ' . $reason, 500);
+        }
+    }
+
+    /* ─────────────────────────────────────────────────────
+     | GET /api/mauzo/receipt/{receiptNo}
+     | Full receipt for one receipt_no (single sale, kikapu basket,
+     | or a paid order whose Mauzo rows carry the order number).
+     | Mirrors web getReceiptData() but computes the subtotal from
+     | each line's ACTUAL discount (salePayload), so per-item
+     | ("bidhaa") discounts are not understated like the web sum.
+     | Viewing a receipt increments reprint_count when present.
+     ───────────────────────────────────────────────────── */
+    public function receipt(Request $request, string $receiptNo)
+    {
+        $companyId = $this->companyId($request);
+        if (!$companyId) {
+            return $this->noCompanyResponse();
+        }
+
+        $receiptNo = urldecode(trim($receiptNo));
+
+        $sales = Mauzo::with('bidhaa')
+            ->where('company_id', $companyId)
+            ->where('receipt_no', $receiptNo)
+            ->orderBy('id')
+            ->get();
+
+        if ($sales->isEmpty() && str_starts_with($receiptNo, 'MS-')) {
+            $sales = Mauzo::with('bidhaa')
+                ->where('company_id', $companyId)
+                ->where('receipt_no', 'like', '%' . substr($receiptNo, 3) . '%')
+                ->orderBy('id')
+                ->get();
+        }
+
+        if ($sales->isEmpty()) {
+            return $this->jsonError('Risiti haipatikani.', 404);
+        }
+
+        $incremented = false;
+        try {
+            if (Schema::hasColumn('mauzos', 'reprint_count')) {
+                Mauzo::where('company_id', $companyId)
+                    ->where('receipt_no', $sales->first()->receipt_no)
+                    ->increment('reprint_count');
+                $incremented = true;
+            }
+        } catch (\Throwable $e) {
+            \Log::warning('Receipt reprint_count increment failed: ' . $e->getMessage());
+        }
+
+        $canSeeProfit = $this->canSeeProfit($request);
+        $items = $sales->map(fn (Mauzo $sale) => $this->salePayload($sale, $canSeeProfit))->values();
+
+        $subtotal = round($sales->sum(fn ($s) => (float) $s->bei * (float) $s->idadi), 2);
+        $discount = round($items->sum(fn ($i) => (float) $i['punguzo']), 2);
+        $total    = round((float) $sales->sum('jumla'), 2);
+        $first    = $sales->first();
+
+        $company = \App\Models\Company::find($companyId);
+        $user    = $request->user();
+
+        return response()->json([
+            'success' => true,
+            'data'    => [
+                'receipt_no'    => $first->receipt_no,
+                'date'          => $first->created_at?->toIso8601String(),
+                'items'         => $items,
+                'subtotal'      => $subtotal,
+                'discount'      => $discount,
+                'total'         => $total,
+                'item_count'    => $sales->count(),
+                'lipa_kwa'      => $first->lipa_kwa ?: 'cash',
+                'lipa_kwa_type' => $first->lipa_kwa_type,
+                'lipa_kwa_name' => $first->lipa_kwa_name,
+                'reprint_count' => (int) ($first->reprint_count ?? 0) + ($incremented ? 1 : 0),
+                'company'       => [
+                    'company_name' => $company->company_name ?? ($user->company_name ?? 'BIASHARA YANGU'),
+                    'owner_name'   => $company->owner_name ?? ($user->name ?? ''),
+                    'location'     => $company->location ?? '',
+                    'region'       => $company->region ?? '',
+                    'phone'        => $company->phone ?? '',
+                    'email'        => $company->email ?? '',
+                ],
+            ],
+        ]);
+    }
+
+    /** Prefix a per-line pricedSale() error bag as items.{index}.{field}. */
+    private function cartValidationError(ValidationException $e, int $index)
+    {
+        $prefixed = $this->prefixedCartException($e, $index);
+
+        return response()->json([
+            'success' => false,
+            'message' => collect($prefixed->errors())->flatten()->first(),
+            'errors'  => $prefixed->errors(),
+        ], 422);
+    }
+
+    private function prefixedCartException(ValidationException $e, int $index): ValidationException
+    {
+        $errors = [];
+        foreach ($e->errors() as $field => $messages) {
+            $errors["items.{$index}.{$field}"] = $messages;
+        }
+
+        return ValidationException::withMessages($errors);
+    }
+
     private function pricedSale(Bidhaa $bidhaa, array $data): array
     {
         $quantity = (float) $data['idadi'];
