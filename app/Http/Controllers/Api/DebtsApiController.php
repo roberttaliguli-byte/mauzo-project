@@ -263,6 +263,16 @@ class DebtsApiController extends Controller
                 ->whereBetween('created_at', [$today->copy()->startOfDay(), $today->copy()->endOfDay()])
                 ->where('baki', '>', 0)
                 ->count(),
+            // Grand totals for the Dashboard card. The app previously
+            // summed only the first page of the list, so the figure was
+            // wrong (or 0 while loading) whenever data existed.
+            'totalOutstanding'   => (float) Madeni::where('company_id', $companyId)
+                ->where('baki', '>', 0)
+                ->sum('baki'),
+            'outstandingBorrowers' => (int) Madeni::where('company_id', $companyId)
+                ->where('baki', '>', 0)
+                ->distinct('jina_mkopaji')
+                ->count('jina_mkopaji'),
         ];
     }
 

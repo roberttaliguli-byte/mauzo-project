@@ -108,13 +108,24 @@ class SalesApiController extends Controller
             ->first();
 
         $todayProfit = null;
+        $marejeshoProfit = null;
         if ($canSeeProfit) {
             $profitRow = Mauzo::where('mauzos.company_id', $companyId)
                 ->whereBetween('mauzos.created_at', [$todayStart, $todayEnd])
                 ->join('bidhaas', 'bidhaas.id', '=', 'mauzos.bidhaa_id')
                 ->selectRaw("COALESCE(SUM((mauzos.bei - bidhaas.bei_nunua) * mauzos.idadi - CASE WHEN mauzos.punguzo_aina = 'bidhaa' THEN mauzos.punguzo * mauzos.idadi ELSE mauzos.punguzo END), 0) as profit")
                 ->first();
-            $todayProfit = round((float) ($profitRow->profit ?? 0), 2);
+            // Faida includes marejesho (debt repayments), exactly like the
+            // web Business Reports: a repayment becomes profit (FIFO) only
+            // after the debt's product cost has been recovered.
+            $marejeshoProfit = round(
+                $this->fifoMarejeshoProfit($companyId, $todayStart, $todayEnd),
+                2
+            );
+            $todayProfit = round(
+                (float) ($profitRow->profit ?? 0) + $marejeshoProfit,
+                2
+            );
         }
 
         return response()->json([
@@ -125,6 +136,7 @@ class SalesApiController extends Controller
             'summary' => [
                 'today_total'      => round((float) ($todayAgg->total ?? 0), 2),
                 'today_profit'     => $todayProfit,
+                'today_marejesho_profit' => $marejeshoProfit,
                 'today_count'      => (int) ($todayAgg->count ?? 0),
                 'filtered_total'   => round((float) ($filtered->total ?? 0), 2),
                 'filtered_count'   => (int) ($filtered->count ?? 0),
@@ -146,6 +158,61 @@ class SalesApiController extends Controller
                 'range'      => $range,
             ],
         ]);
+    }
+
+    /**
+     * Faida ya marejesho (FIFO), mirrored from ReportsApiController so the
+     * dashboard faida matches the web Business Reports: each repayment
+     * counts as profit only after that debt's product cost
+     * (bei_nunua × idadi) has been recovered from earlier repayments.
+     */
+    private function fifoMarejeshoProfit(int $companyId, Carbon $from, Carbon $to): float
+    {
+        $repayments = DB::table('marejeshos')
+            ->join('madenis', 'marejeshos.madeni_id', '=', 'madenis.id')
+            ->join('bidhaas', 'madenis.bidhaa_id', '=', 'bidhaas.id')
+            ->where('marejeshos.company_id', $companyId)
+            ->when(true, fn ($q) => $this->branchFilter($q, 'marejeshos.branch_id'))
+            ->whereBetween('marejeshos.created_at', [$from, $to])
+            ->orderBy('marejeshos.tarehe')
+            ->selectRaw('madenis.id as debt_id, bidhaas.bei_nunua as buy_price,
+                        madenis.idadi as qty, marejeshos.kiasi as amount')
+            ->get();
+
+        $progress = [];
+        $total = 0.0;
+
+        foreach ($repayments as $r) {
+            $id = $r->debt_id;
+            if (!isset($progress[$id])) {
+                $progress[$id] = [
+                    'total_cost'   => (float) $r->buy_price * (float) $r->qty,
+                    'recovered'    => 0.0,
+                    'cost_covered' => false,
+                ];
+            }
+            $remaining = (float) $r->amount;
+            if (!$progress[$id]['cost_covered']) {
+                $toRecover = $progress[$id]['total_cost'] - $progress[$id]['recovered'];
+                if ($remaining <= $toRecover) {
+                    $progress[$id]['recovered'] += $remaining;
+                } else {
+                    $progress[$id]['recovered'] += $toRecover;
+                    $progress[$id]['cost_covered'] = true;
+                    $total += ($remaining - $toRecover);
+                }
+            } else {
+                $total += $remaining;
+            }
+        }
+
+        return $total;
+    }
+
+    /** Raw DB::table queries bypass the branch global scope; apply it manually. */
+    private function branchFilter($query, string $column)
+    {
+        return app(\App\Services\BranchContext::class)->applyToQuery($query, $column);
     }
 
     private function companyId(Request $request): ?int
