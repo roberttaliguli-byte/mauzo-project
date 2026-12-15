@@ -69,6 +69,16 @@ class Wafanyakazi extends Authenticatable
         return $this->belongsTo(Company::class);
     }
 
+    public function deviceTokens()
+    {
+        return $this->morphMany(DeviceToken::class, 'tokenable');
+    }
+
+    public function pushNotifications()
+    {
+        return $this->morphMany(PushLog::class, 'recipient');
+    }
+
     /** Primary/home branch (mirrors the is_primary pivot row). */
     public function primaryBranch()
     {

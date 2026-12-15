@@ -322,6 +322,24 @@ class UzalishajiController extends Controller
 
             DB::commit();
 
+            try {
+                $service = app(\App\Services\NotificationService::class);
+                $service->send(
+                    $companyId ? (int) $companyId : null,
+                    $bidhaa->branch_id ? (int) $bidhaa->branch_id : null,
+                    ['boss', 'mkubwa'],
+                    'production.completed',
+                    'Uzalishaji umekamilika',
+                    "{$request->jina_bidhaa} x" . number_format((float) $request->idadi, 2)
+                        . ' imeongezwa kwenye stoo.',
+                    ['route' => '/home/production'],
+                    $service->actorRef($request->user()),
+                    'info'
+                );
+            } catch (\Throwable $e) {
+                \Log::warning('Production completion push failed: ' . $e->getMessage());
+            }
+
             return response()->json([
                 'success' => true,
                 'message' => 'Uzalishaji umekamilika. Bidhaa imeongezwa kwenye stoo!'

@@ -145,7 +145,32 @@ class SendPackageNotifications extends Command
                 'days_left' => $daysLeft,
                 'package' => $company->package
             ]);
-            
+
+            // Same thresholds/dedupe as the email above: push the
+            // company boss(es) in the app as well.
+            try {
+                $service = app(\App\Services\NotificationService::class);
+                $service->send(
+                    (int) $company->id,
+                    null,
+                    ['boss'],
+                    'package.expiry',
+                    'Paketi inaisha muda',
+                    $daysLeft <= 0
+                        ? "Paketi ya {$company->company_name} imeisha muda. Lipa sasa kuendelea kutumia MauzoSheet."
+                        : "Paketi ya {$company->company_name} ina siku {$daysLeft} zilizobaki. Lipa mapema kuendelea kutumia MauzoSheet.",
+                    [
+                        'route' => '/package-selection',
+                        'company_id' => $company->id,
+                        'days_left' => $daysLeft,
+                    ],
+                    null,
+                    $daysLeft <= 3 ? 'critical' : 'important'
+                );
+            } catch (\Exception $e) {
+                Log::warning('Package expiry push failed: ' . $e->getMessage());
+            }
+
         } catch (\Exception $e) {
             $this->error("Failed to send email to {$company->email}: " . $e->getMessage());
             

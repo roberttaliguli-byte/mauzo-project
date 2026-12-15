@@ -9,6 +9,7 @@ use App\Models\Madeni;
 use App\Models\Mauzo;
 use App\Models\Mteja;
 use App\Models\Wafanyakazi;
+use App\Services\NotificationService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -470,6 +471,17 @@ class SalesApiController extends Controller
 
             $mauzo->load('bidhaa:id,jina,aina,kipimo,bei_nunua');
 
+            if ($request->user() instanceof Wafanyakazi && !$saleDate->isToday()) {
+                $this->notifyBackdatedSale(
+                    $request,
+                    $bidhaa->branch_id,
+                    $bidhaa->jina,
+                    $pricing['quantity'],
+                    $pricing['total'],
+                    $saleDate
+                );
+            }
+
             return response()->json([
                 'success'    => true,
                 'message'    => 'Mauzo yamerekodiwa kikamilifu!',
@@ -555,6 +567,7 @@ class SalesApiController extends Controller
 
         try {
             return DB::transaction(function () use (
+                $request,
                 $companyId,
                 $bidhaa,
                 $data,
@@ -617,6 +630,14 @@ class SalesApiController extends Controller
                 $deni->updated_at = $saleDate;
                 $deni->save();
             }
+
+            $this->notifyDebtCreated(
+                $request,
+                $bidhaa->branch_id,
+                $data['jina_mkopaji'],
+                $pricing['total'],
+                1
+            );
 
             return response()->json([
                 'success'    => true,
@@ -776,6 +797,19 @@ class SalesApiController extends Controller
                     $total += $pricing['total'];
                 }
 
+                if ($request->user() instanceof Wafanyakazi && !$saleDate->isToday()) {
+                    $firstName = $sales[0]->bidhaa->jina ?? 'Bidhaa';
+                    $this->notifyBackdatedSale(
+                        $request,
+                        $sales[0]->branch_id,
+                        $firstName,
+                        count($sales),
+                        $total,
+                        $saleDate,
+                        true
+                    );
+                }
+
                 $canSeeProfit = $this->canSeeProfit($request);
 
                 return response()->json([
@@ -879,10 +913,11 @@ class SalesApiController extends Controller
 
         try {
             return DB::transaction(function () use (
-                $companyId, $prepared, $data, $saleDate, $dueDate, $actor
+                $request, $companyId, $prepared, $data, $saleDate, $dueDate, $actor
             ) {
                 $debts = [];
                 $total = 0.0;
+                $notifyBranchId = null;
                 $mtejaId = $data['mteja_id'] ?? null;
 
                 foreach ($prepared as $index => $entry) {
@@ -899,6 +934,7 @@ class SalesApiController extends Controller
                     }
 
                     $bidhaa->decrement('idadi', $pricing['quantity']);
+                    $notifyBranchId = $notifyBranchId ?? $bidhaa->branch_id;
 
                     if (!$mtejaId) {
                         // Same firstOrCreate lookup as the single kopesha.
@@ -947,6 +983,14 @@ class SalesApiController extends Controller
                     $debts[] = $deni;
                     $total  += $pricing['total'];
                 }
+
+                $this->notifyDebtCreated(
+                    $request,
+                    $notifyBranchId,
+                    $data['jina_mkopaji'],
+                    $total,
+                    count($debts)
+                );
 
                 return response()->json([
                     'success'    => true,
@@ -1254,6 +1298,55 @@ class SalesApiController extends Controller
     private function nextReceiptNo(int $companyId, ?int $branchId = null): string
     {
         return app(\App\Services\BranchService::class)->nextSalesReceiptNo($companyId, $branchId);
+    }
+
+    private function notifyBackdatedSale(
+        Request $request,
+        $branchId,
+        string $productName,
+        $quantity,
+        float $total,
+        Carbon $saleDate,
+        bool $isKikapu = false
+    ): void {
+        $user = $request->user();
+        $service = app(NotificationService::class);
+        $actorName = $user->jina ?? $user->name ?? 'Mfanyakazi';
+        $detail = $isKikapu
+            ? "{$actorName} ameuzisha kikapu (bidhaa {$quantity}) kwa Tsh " . number_format($total, 0)
+            : "{$actorName} ameuza {$productName} x {$quantity} kwa Tsh " . number_format($total, 0);
+
+        $service->send(
+            $this->companyId($request),
+            $branchId ? (int) $branchId : null,
+            ['boss', 'mkubwa'],
+            'sale.backdated',
+            'Uuzaji wa nyuma',
+            $detail . ' — tarehe ' . $saleDate->format('d/m/Y'),
+            ['route' => '/home/sales'],
+            $service->actorRef($user),
+            'important'
+        );
+    }
+
+    private function notifyDebtCreated(Request $request, $branchId, string $borrowerName, float $total, int $itemCount): void
+    {
+        $service = app(NotificationService::class);
+        $body = $itemCount > 1
+            ? "Mkopaji: {$borrowerName} — bidhaa {$itemCount}, Tsh " . number_format($total, 0)
+            : "Mkopaji: {$borrowerName} — Tsh " . number_format($total, 0);
+
+        $service->send(
+            $this->companyId($request),
+            $branchId ? (int) $branchId : null,
+            ['boss', 'mkubwa'],
+            'debt.created',
+            'Deni jipya',
+            $body,
+            ['route' => '/home/debts'],
+            $service->actorRef($request->user()),
+            'important'
+        );
     }
 
     private function jsonError(string $message, int $status = 422)

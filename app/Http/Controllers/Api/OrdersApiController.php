@@ -8,6 +8,7 @@ use App\Models\Bidhaa;
 use App\Models\Mauzo;
 use App\Models\Order;
 use App\Models\Wafanyakazi;
+use App\Services\NotificationService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -231,7 +232,7 @@ class OrdersApiController extends Controller
 
         try {
             return DB::transaction(function () use (
-                $companyId, $data, $lines, $subtotal, $discount, $deliveryFee,
+                $request, $companyId, $data, $lines, $subtotal, $discount, $deliveryFee,
                 $total, $actor, $orderType, $isPaid
             ) {
                 // Lock every product row, then distribute any order-level
@@ -322,6 +323,31 @@ class OrdersApiController extends Controller
                     \Log::warning('Order activity log failed: ' . $e->getMessage());
                 }
 
+                $this->notifyOrder(
+                    $companyId,
+                    $branchId,
+                    ['boss', 'mkubwa', 'staff'],
+                    'order.created',
+                    'Oda mpya',
+                    "Oda {$orderNumber} — {$order->customer_name}, Tsh " . number_format($total, 0),
+                    ['route' => '/home/orders', 'order_id' => $order->id, 'order_number' => $orderNumber, 'status' => $order->status],
+                    $request->user(),
+                    'important'
+                );
+                if ($isPaid) {
+                    $this->notifyOrder(
+                        $companyId,
+                        $branchId,
+                        ['boss', 'mkubwa'],
+                        'order.paid',
+                        'Oda imelipiwa',
+                        "Oda {$orderNumber} imelipiwa Tsh " . number_format($total, 0),
+                        ['route' => '/home/orders', 'order_id' => $order->id, 'order_number' => $orderNumber, 'status' => 'paid'],
+                        $request->user(),
+                        'important'
+                    );
+                }
+
                 $order->load('creator');
 
                 return response()->json([
@@ -390,7 +416,7 @@ class OrdersApiController extends Controller
         $actor = $this->actorColumns($request);
 
         try {
-            return DB::transaction(function () use ($companyId, $id, $oldStatus, $newStatus, $actor) {
+            return DB::transaction(function () use ($request, $companyId, $id, $oldStatus, $newStatus, $actor) {
                 $order = Order::where('company_id', $companyId)->lockForUpdate()->find($id);
                 if (!$order) {
                     throw new \RuntimeException('Oda haipatikani.');
@@ -465,6 +491,26 @@ class OrdersApiController extends Controller
                     \Log::warning('Order status activity log failed: ' . $e->getMessage());
                 }
 
+                $statusMeta = [
+                    'confirmed' => [['mkubwa', 'staff'], 'order.confirmed', 'Oda imethibitishwa', 'info'],
+                    'paid'      => [['boss', 'mkubwa'], 'order.paid', 'Oda imelipiwa', 'important'],
+                    'cancelled' => [['boss', 'mkubwa', 'staff'], 'order.cancelled', 'Oda imeghairiwa', 'important'],
+                ];
+                if (isset($statusMeta[$newStatus])) {
+                    [$audiences, $type, $title, $priority] = $statusMeta[$newStatus];
+                    $this->notifyOrder(
+                        $companyId,
+                        $order->branch_id ? (int) $order->branch_id : null,
+                        $audiences,
+                        $type,
+                        $title,
+                        "Oda {$order->order_number} — Tsh " . number_format((float) $order->total, 0),
+                        ['route' => '/home/orders', 'order_id' => $order->id, 'order_number' => $order->order_number, 'status' => $newStatus],
+                        $request->user(),
+                        $priority
+                    );
+                }
+
                 return response()->json([
                     'success' => true,
                     'message' => 'Hali ya oda imesasishwa kikamilifu!',
@@ -502,7 +548,7 @@ class OrdersApiController extends Controller
         }
 
         try {
-            return DB::transaction(function () use ($companyId, $id) {
+            return DB::transaction(function () use ($request, $companyId, $id) {
                 $order = Order::where('company_id', $companyId)->lockForUpdate()->find($id);
                 if (!$order) {
                     throw new \RuntimeException('Oda haipatikani.');
@@ -530,6 +576,18 @@ class OrdersApiController extends Controller
                 } catch (\Throwable $e) {
                     \Log::warning('Order delete activity log failed: ' . $e->getMessage());
                 }
+
+                $this->notifyOrder(
+                    $companyId,
+                    $order->branch_id ? (int) $order->branch_id : null,
+                    ['boss', 'mkubwa'],
+                    'order.deleted',
+                    'Oda imefutwa',
+                    "Oda {$order->order_number} imefutwa — Tsh " . number_format((float) $order->total, 0),
+                    ['route' => '/home/orders', 'order_number' => $order->order_number, 'status' => 'deleted'],
+                    $request->user(),
+                    'info'
+                );
 
                 $order->delete();
 
@@ -675,6 +733,22 @@ class OrdersApiController extends Controller
             'created_at'         => $order->created_at?->toIso8601String(),
             'updated_at'         => $order->updated_at?->toIso8601String(),
         ];
+    }
+
+    private function notifyOrder(?int $companyId, ?int $branchId, array $audiences, string $type, string $title, string $body, array $data, $actorUser, string $priority): void
+    {
+        $service = app(NotificationService::class);
+        $service->send(
+            $companyId,
+            $branchId,
+            $audiences,
+            $type,
+            $title,
+            $body,
+            $data,
+            $service->actorRef($actorUser),
+            $priority
+        );
     }
 
     private function companyId(Request $request): ?int

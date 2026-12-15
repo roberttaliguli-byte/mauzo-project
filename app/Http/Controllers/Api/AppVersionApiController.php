@@ -155,6 +155,30 @@ class AppVersionApiController extends Controller
         }
         rename($tmp, $path);
 
+        try {
+            $service = app(\App\Services\NotificationService::class);
+            $mandatory = (bool) $manifest['mandatory'];
+            $service->send(
+                null,
+                null,
+                ['broadcast', 'admin'],
+                'app.update_available',
+                $mandatory ? 'Sasisho la lazima' : 'Toleo jipya la programu',
+                "MauzoSheet {$manifest['version']} (build {$manifest['build_number']}) "
+                    . ($mandatory ? 'ni lazima kusasisha programu sasa.' : 'linapatikana.'),
+                [
+                    'route' => '/home/app-update',
+                    'version' => $manifest['version'],
+                    'build_number' => $manifest['build_number'],
+                    'mandatory' => $mandatory ? '1' : '0',
+                ],
+                $service->actorRef($user),
+                $mandatory ? 'critical' : 'important'
+            );
+        } catch (\Throwable $e) {
+            \Log::warning('App update push failed: ' . $e->getMessage());
+        }
+
         return response()->json(['success' => true, 'message' => 'Sasisho limechapishwa!', 'data' => $manifest]);
     }
 

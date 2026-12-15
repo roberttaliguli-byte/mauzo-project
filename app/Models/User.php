@@ -38,6 +38,16 @@ public function company()
     return $this->belongsTo(\App\Models\Company::class);
 }
 
+public function deviceTokens()
+{
+    return $this->morphMany(\App\Models\DeviceToken::class, 'tokenable');
+}
+
+public function pushNotifications()
+{
+    return $this->morphMany(\App\Models\PushLog::class, 'recipient');
+}
+
 public function preferredBranch()
 {
     return $this->belongsTo(\App\Models\Branch::class, 'preferred_branch_id');

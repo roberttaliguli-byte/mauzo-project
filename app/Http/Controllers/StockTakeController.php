@@ -351,6 +351,23 @@ class StockTakeController extends Controller
             return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
         }
 
+        try {
+            $service = app(\App\Services\NotificationService::class);
+            $service->send(
+                $a['company_id'] ? (int) $a['company_id'] : null,
+                null,
+                ['boss', 'mkubwa'],
+                'stocktake.applied',
+                'Stoku imesasishwa',
+                "Stocktake imewekwa kwenye stoo: bidhaa {$res['updated']} zimesasishwa.",
+                ['route' => '/home/stocktake', 'stock_take_id' => $take->id],
+                $service->actorRef($a['user'] ?? null),
+                'important'
+            );
+        } catch (\Throwable $e) {
+            \Log::warning('Stocktake push failed: ' . $e->getMessage());
+        }
+
         return response()->json(['success' => true,
             'message' => "System stock updated to the counted quantities for {$res['updated']} product(s)." . ($res['missing'] ? " {$res['missing']} product(s) no longer exist and were skipped." : ''),
             'redirect' => route('stocktake.index')]);

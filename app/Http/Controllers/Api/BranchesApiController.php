@@ -520,6 +520,17 @@ class BranchesApiController extends Controller
             $mergeRequest = $service->createRequest($actor, $v->validated()['email']);
             $service->sendApprovalEmail($mergeRequest, $mergeRequest->plain_token ?? '');
 
+            $this->notifyMergeCompanies(
+                $request,
+                $mergeRequest,
+                [$mergeRequest->secondary_company_id],
+                'merge.requested',
+                'Ombi la kuunganisha biashara',
+                'Kampuni ya ' . ($mergeRequest->mainCompany?->company_name ?? 'nyingine')
+                    . ' imeomba kuunganishwa na biashara yako. Angalia ombi sasa.',
+                'important'
+            );
+
             return response()->json([
                 'success' => true,
                 'message' => 'Ombi limetumwa! Barua pepe ya idhini imetumwa kwa biashara husika.',
@@ -534,6 +545,15 @@ class BranchesApiController extends Controller
         return $this->mergeCall($request, function ($actor) use ($request, $id) {
             $r = app(\App\Services\MergeService::class)
                 ->approve((int) $id, $actor, $request->input('token'), 'api');
+            $this->notifyMergeCompanies(
+                $request,
+                $r,
+                [(int) $r->main_company_id, (int) $r->secondary_company_id],
+                'merge.approved',
+                'Kuunganishwa kumeidhinishwa',
+                'Ombi la kuunganisha biashara limeidhinishwa. Mmiliki mkuu sasa anaweza kuthibitisha kuunganisha.',
+                'important'
+            );
             return response()->json([
                 'success' => true,
                 'message' => 'Umeiidhinisha kuunganishwa. Mmiliki mkuu sasa anaweza kuthibitisha kuunganisha.',
@@ -548,6 +568,15 @@ class BranchesApiController extends Controller
         return $this->mergeCall($request, function ($actor) use ($request, $id) {
             $r = app(\App\Services\MergeService::class)
                 ->reject((int) $id, $actor, $request->input('token'), 'api');
+            $this->notifyMergeCompanies(
+                $request,
+                $r,
+                [(int) $r->main_company_id, (int) $r->secondary_company_id],
+                'merge.rejected',
+                'Ombi limekataliwa',
+                'Ombi la kuunganisha biashara limekataliwa. Hakuna mabadiliko yaliyofanyika.',
+                'info'
+            );
             return response()->json([
                 'success' => true,
                 'message' => 'Ombi limekataliwa. Hakuna mabadiliko yaliyofanyika.',
@@ -559,8 +588,17 @@ class BranchesApiController extends Controller
     /** POST /api/branches/merge-requests/{id}/cancel */
     public function cancelMergeRequest(Request $request, $id)
     {
-        return $this->mergeCall($request, function ($actor) use ($id) {
+        return $this->mergeCall($request, function ($actor) use ($request, $id) {
             $r = app(\App\Services\MergeService::class)->cancel((int) $id, $actor);
+            $this->notifyMergeCompanies(
+                $request,
+                $r,
+                [(int) $r->main_company_id, (int) $r->secondary_company_id],
+                'merge.cancelled',
+                'Ombi limebatilishwa',
+                'Ombi la kuunganisha biashara limebatilishwa.',
+                'info'
+            );
             return response()->json([
                 'success' => true,
                 'message' => 'Ombi limebatilishwa.',
@@ -572,14 +610,50 @@ class BranchesApiController extends Controller
     /** POST /api/branches/merge-requests/{id}/confirm — execute the merge */
     public function confirmMergeRequest(Request $request, $id)
     {
-        return $this->mergeCall($request, function ($actor) use ($id) {
+        return $this->mergeCall($request, function ($actor) use ($request, $id) {
             $r = app(\App\Services\MergeService::class)->confirm((int) $id, $actor);
+            $this->notifyMergeCompanies(
+                $request,
+                $r,
+                [(int) $r->main_company_id, (int) $r->secondary_company_id],
+                'merge.completed',
+                'Biashara imeunganishwa',
+                'Biashara imeunganishwa kikamilifu na sasa ni tawi chini ya kampuni kuu.',
+                'important'
+            );
             return response()->json([
                 'success' => true,
                 'message' => 'Biashara imeunganishwa! Sasa ni tawi chini ya kampuni yako.',
                 'data'    => $r->toPayload(),
             ]);
         });
+    }
+
+    private function notifyMergeCompanies(Request $request, $mergeRequest, array $companyIds, string $type, string $title, string $body, string $priority): void
+    {
+        try {
+            $service = app(\App\Services\NotificationService::class);
+            foreach (array_unique(array_filter($companyIds)) as $companyId) {
+                $service->send(
+                    (int) $companyId,
+                    null,
+                    ['boss'],
+                    $type,
+                    $title,
+                    $body,
+                    [
+                        'route' => '/home/merge',
+                        'merge_request_id' => $mergeRequest->id ?? null,
+                        'main_company_id' => $mergeRequest->main_company_id ?? null,
+                        'secondary_company_id' => $mergeRequest->secondary_company_id ?? null,
+                    ],
+                    $service->actorRef($request->user()),
+                    $priority
+                );
+            }
+        } catch (\Throwable $e) {
+            \Log::warning('Merge push failed: ' . $e->getMessage());
+        }
     }
 
     private function assertMergeBoss($actor, bool $primary): void

@@ -6,6 +6,7 @@ use Illuminate\Support\Facades\Auth;
 use App\Http\Controllers\Api\AuthApiController;
 use App\Http\Controllers\Api\SalesApiController;
 use App\Http\Controllers\Api\OrdersApiController;
+use App\Http\Controllers\Api\DevicesApiController;
 use App\Http\Controllers\Api\CustomersApiController;
 use App\Http\Controllers\Api\ExpensesApiController;
 use App\Http\Controllers\Api\EmployeesApiController;
@@ -86,6 +87,12 @@ Route::middleware(['auth:sanctum', 'branch.resolve'])->group(function () {
     // ── Auth ────────────────────────────────────────────────
     Route::post('/logout', [AuthApiController::class, 'logout']);
     Route::get('/me',      [AuthApiController::class, 'me']);
+
+    // ── Devices (FCM push tokens) ───────────────────────────
+    Route::prefix('devices')->group(function () {
+        Route::post('/register',   [DevicesApiController::class, 'register']);
+        Route::post('/unregister', [DevicesApiController::class, 'unregister']);
+    });
 
     // ── Branches (matawi) ───────────────────────────────────
     Route::prefix('branches')->group(function () {

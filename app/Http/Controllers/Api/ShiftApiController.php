@@ -49,6 +49,22 @@ class ShiftApiController extends Controller
         ];
     }
 
+    private function notifyShift(Request $request, $session, array $audiences, string $type, string $title, string $body, string $priority): void
+    {
+        $service = app(\App\Services\NotificationService::class);
+        $service->send(
+            $session->company_id ? (int) $session->company_id : null,
+            isset($session->branch_id) && $session->branch_id ? (int) $session->branch_id : null,
+            $audiences,
+            $type,
+            $title,
+            $body,
+            ['route' => '/home/shift', 'shift_session_id' => $session->id ?? null],
+            $service->actorRef($request->user()),
+            $priority
+        );
+    }
+
     private function err(string $message, int $status = 422)
     {
         return response()->json(['success' => false, 'message' => $message], $status);
@@ -247,6 +263,32 @@ class ShiftApiController extends Controller
             $session
         );
 
+        $difference = round((float) ($session->cash_difference ?? 0), 2);
+        $salesTotal = (float) ($summary['totals']['total_sales'] ?? 0);
+        if ($closingCash !== null && abs($difference) > 0.001) {
+            $this->notifyShift(
+                $request,
+                $session,
+                ['boss'],
+                'shift.cash_variance',
+                'Tofauti ya pesa kwenye shift',
+                "Shift ya {$session->owner_name}: tofauti Tsh " . number_format($difference, 0)
+                    . ' (inatarajiwa Tsh ' . number_format((float) ($session->expected_cash ?? 0), 0)
+                    . ', iliyopo Tsh ' . number_format((float) $closingCash, 0) . ')',
+                'critical'
+            );
+        } else {
+            $this->notifyShift(
+                $request,
+                $session,
+                ['boss', 'mkubwa'],
+                'shift.closed',
+                'Shift imefungwa',
+                "Shift ya {$session->owner_name} imefungwa — Mauzo Tsh " . number_format($salesTotal, 0),
+                'important'
+            );
+        }
+
         return response()->json([
             'success'       => true,
             'message'       => 'Shift imefungwa na salio limehifadhiwa.',
@@ -331,6 +373,17 @@ class ShiftApiController extends Controller
         ]);
 
         $message = $this->buildMessage($session, $session->summary(), $canViewProfit);
+
+        $this->notifyShift(
+            $request,
+            $session,
+            ['boss', 'mkubwa'],
+            'shift.report_sent',
+            'Ripoti ya shift',
+            "Ripoti ya shift ya {$session->owner_name} imetumwa kwa boss.",
+            'important'
+        );
+
         if ($validated['channel'] === 'copy') {
             return response()->json(['success' => true, 'channel' => 'copy', 'message' => $message]);
         }

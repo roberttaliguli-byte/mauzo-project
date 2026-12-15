@@ -204,6 +204,21 @@ class ExpensesApiController extends Controller
             'updated_at' => now(),
         ]);
 
+        if ($request->user() instanceof \App\Models\Wafanyakazi) {
+            $service = app(\App\Services\NotificationService::class);
+            $service->send(
+                $companyId,
+                $expense->branch_id ? (int) $expense->branch_id : null,
+                ['boss', 'mkubwa'],
+                'expense.created',
+                'Matumizi mapya',
+                "{$typeName} — Tsh " . number_format((float) $data['gharama'], 0),
+                ['route' => '/home/expenses', 'expense_id' => $expense->id],
+                $service->actorRef($request->user()),
+                'important'
+            );
+        }
+
         return response()->json([
             'success' => true,
             'message' => '✅ Matumizi yamehifadhiwa!',

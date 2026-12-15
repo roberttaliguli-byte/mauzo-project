@@ -250,11 +250,42 @@ class EmployeesApiController extends Controller
             $data['active'] = $data['getini'] === 'ingia';
         }
 
+        $oldUwezo = (string) ($employee->uwezo ?? '');
+        $oldSalary = (float) ($employee->salary ?? 0);
+        $oldCounter = (bool) ($employee->allow_counter_access ?? false);
+
         $employee->update($data);
 
         if ($branchIds !== null) {
             app(\App\Services\BranchService::class)
                 ->syncEmployeeBranches($employee, $branchIds, $primaryBranchId);
+        }
+
+        $changes = [];
+        if (isset($data['uwezo']) && (string) $data['uwezo'] !== $oldUwezo) {
+            $changes[] = 'uwezo imebadilishwa kuwa ' . $data['uwezo'];
+        }
+        if (array_key_exists('salary', $data) && (float) $data['salary'] !== $oldSalary) {
+            $changes[] = 'mshahara imebadilishwa kuwa Tsh ' . number_format((float) $data['salary'], 0);
+        }
+        if (array_key_exists('allow_counter_access', $data)
+            && (bool) $data['allow_counter_access'] !== $oldCounter) {
+            $changes[] = $data['allow_counter_access']
+                ? 'ruhusa ya counter imewezeshwa'
+                : 'ruhusa ya counter imezimwa';
+        }
+        if ($branchIds !== null) {
+            $changes[] = 'matawi yamebadilishwa';
+        }
+        if (!empty($changes)) {
+            $this->notifyEmployee(
+                $request,
+                $employee,
+                'employee.permission_changed',
+                'Taarifa za kazi zimebadilika',
+                implode(', ', $changes) . '.',
+                ['changes' => $changes]
+            );
         }
 
         return response()->json([
@@ -346,6 +377,14 @@ class EmployeesApiController extends Controller
 
             DB::commit();
 
+            $this->notifyEmployee(
+                $request,
+                $employee,
+                'employee.salary_changed',
+                'Mshahara umesasishwa',
+                'Mshahara wako sasa ni Tsh ' . number_format((float) $request->salary, 0) . '.'
+            );
+
             return response()->json([
                 'success' => true,
                 'message' => 'Mshahara umesasishwa kikamilifu!',
@@ -415,6 +454,15 @@ class EmployeesApiController extends Controller
             'approved_at'   => null,
         ]);
 
+        $this->notifyEmployee(
+            $request,
+            $employee,
+            'employee.deduction_pending',
+            'Kato mpya inasubiri idhini',
+            'Kato ya Tsh ' . number_format((float) $request->amount, 0) . ' (' . $request->reason . ') inasubiri idhini.',
+            ['deduction_id' => $deduction->id]
+        );
+
         return response()->json([
             'success' => true,
             'message' => 'Kato imeongezwa! Inasubiri idhini.',
@@ -458,6 +506,15 @@ class EmployeesApiController extends Controller
         $deduction->approved_at = now();
         $deduction->save();
 
+        $this->notifyEmployee(
+            $request,
+            $employee,
+            'employee.deduction_approved',
+            'Kato imeidhinishwa',
+            'Kato ya Tsh ' . number_format((float) $deduction->amount, 0) . ' (' . $deduction->reason . ') imeidhinishwa.',
+            ['deduction_id' => $deduction->id]
+        );
+
         return response()->json([
             'success' => true,
             'message' => 'Kato imeidhinishwa!',
@@ -486,6 +543,16 @@ class EmployeesApiController extends Controller
         $deduction->status = 'rejected';
         $deduction->save();
 
+        $this->notifyEmployee(
+            $request,
+            Wafanyakazi::find($deduction->mfanyakazi_id),
+            'employee.deduction_rejected',
+            'Kato imekataliwa',
+            'Kato ya Tsh ' . number_format((float) $deduction->amount, 0) . ' (' . $deduction->reason . ') imekataliwa.',
+            ['deduction_id' => $deduction->id],
+            'info'
+        );
+
         return response()->json([
             'success' => true,
             'message' => 'Kato imekataliwa!',
@@ -510,6 +577,16 @@ class EmployeesApiController extends Controller
 
         $employee->allow_counter_access = !$employee->allow_counter_access;
         $employee->save();
+
+        $this->notifyEmployee(
+            $request,
+            $employee,
+            'employee.counter_access',
+            'Ruhusa ya counter',
+            $employee->allow_counter_access
+                ? 'Ruhusa yako ya counter imewezeshwa.'
+                : 'Ruhusa yako ya counter imezimwa.'
+        );
 
         return response()->json([
             'success' => true,
@@ -570,6 +647,14 @@ class EmployeesApiController extends Controller
             $data['primary_branch_id'] ?? null
         );
 
+        $this->notifyEmployee(
+            $request,
+            $employee,
+            'employee.branches_changed',
+            'Matawi yamebadilika',
+            'Matawi yako ya kazi yamesasishwa na msimamizi.'
+        );
+
         return response()->json([
             'success' => true,
             'message' => 'Matawi ya mfanyakazi yamesasishwa!',
@@ -613,6 +698,26 @@ class EmployeesApiController extends Controller
     /* ───────────────────────────────────────────────────────
      |  Helpers
      ─────────────────────────────────────────────────────── */
+    private function notifyEmployee(Request $request, $employee, string $type, string $title, string $body, array $data = [], string $priority = 'important'): void
+    {
+        if (!$employee) {
+            return;
+        }
+
+        $service = app(\App\Services\NotificationService::class);
+        $service->send(
+            $employee->company_id ? (int) $employee->company_id : null,
+            ($employee->branch_id ?? $employee->preferred_branch_id) ? (int) ($employee->branch_id ?? $employee->preferred_branch_id) : null,
+            ['employee:' . $employee->id],
+            $type,
+            $title,
+            $body,
+            array_merge(['route' => '/home/employees', 'employee_id' => $employee->id], $data),
+            $service->actorRef($request->user()),
+            $priority
+        );
+    }
+
     private function payload(Wafanyakazi $e): array
     {
         $branchIds = [];

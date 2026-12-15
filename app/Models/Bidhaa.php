@@ -343,6 +343,42 @@ class Bidhaa extends Model
                     $type = $source === 'Madeni' ? 'kopesha' : 'mauzo';
                     $bidhaa->recordHistory($type, $delta, "Idadi imepungua ({$source})");
                 }
+
+                // Push alerts on threshold crossings only (not on every
+                // decrement): stock-out (< =0) is important, dropping
+                // below the low-stock threshold (<10) is informational.
+                // Restocking above the threshold re-arms the alert.
+                try {
+                    $notify = null;
+                    if ($newIdadi <= 0 && $oldIdadi > 0) {
+                        $notify = [
+                            'stock.out', 'Stock imeisha',
+                            "Stock ya {$bidhaa->jina} imeisha.", 'important',
+                        ];
+                    } elseif ($newIdadi > 0 && $newIdadi < 10 && $oldIdadi >= 10) {
+                        $notify = [
+                            'stock.low', 'Stock ni ndogo',
+                            "Stock ya {$bidhaa->jina} ni {$newIdadi} (chini ya 10).", 'info',
+                        ];
+                    }
+                    if ($notify && $bidhaa->company_id) {
+                        [$type, $title, $bodyText, $priority] = $notify;
+                        $service = app(\App\Services\NotificationService::class);
+                        $service->send(
+                            (int) $bidhaa->company_id,
+                            $bidhaa->branch_id ? (int) $bidhaa->branch_id : null,
+                            ['boss', 'mkubwa'],
+                            $type,
+                            $title,
+                            $bodyText,
+                            ['route' => '/home/products', 'bidhaa_id' => $bidhaa->id],
+                            $service->actorRef(request()?->user()),
+                            $priority
+                        );
+                    }
+                } catch (\Throwable $e) {
+                    \Log::warning('Stock-crossing push failed: ' . $e->getMessage());
+                }
                 return;
             }
 

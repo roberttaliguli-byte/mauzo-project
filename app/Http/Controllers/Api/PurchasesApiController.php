@@ -194,6 +194,13 @@ class PurchasesApiController extends Controller
             $bidhaa->bei_kuuza = $request->bei_kuuza;
             $bidhaa->save();
 
+            $this->notifyPurchaseCredit(
+                $request,
+                $bidhaa->branch_id,
+                $request->saplaya ?: $bidhaa->jina,
+                max(0, $totalCost - $paid)
+            );
+
             return response()->json([
                 'success' => true,
                 'message' => 'Manunuzi yamehifadhiwa!',
@@ -484,7 +491,7 @@ class PurchasesApiController extends Controller
         }
         $paidTotal = min($paidTotal, $batchTotal);
 
-        return DB::transaction(function () use ($draftItems, $companyId, $paidTotal) {
+        $response = DB::transaction(function () use ($draftItems, $companyId, $paidTotal) {
             $batchId = 'RIS-' . date('Ymd') . '-' . strtoupper(Str::random(4));
             $first   = null;
             $remainingPaid = $paidTotal;
@@ -544,6 +551,15 @@ class PurchasesApiController extends Controller
                 'batchId'  => $batchId,
             ]);
         });
+
+        $this->notifyPurchaseCredit(
+            $request,
+            $draftItems->first()?->bidhaa?->branch_id,
+            $draftItems->first()?->saplaya ?: 'Manunuzi',
+            max(0, $batchTotal - $paidTotal)
+        );
+
+        return $response;
     }
 
     /* ─────────────────────────────────────────────────────
@@ -583,7 +599,7 @@ class PurchasesApiController extends Controller
         }
         $paidTotal = min($paidTotal, $batchTotal);
 
-        return DB::transaction(function () use ($items, $request, $companyId, $userId, $paidTotal) {
+        return DB::transaction(function () use ($items, $request, $companyId, $userId, $paidTotal, $batchTotal) {
             $remainingPaid = $paidTotal;
             $batchId = 'RIS-' . date('Ymd') . '-' . strtoupper(Str::random(4));
             $first   = null;
@@ -660,6 +676,13 @@ class PurchasesApiController extends Controller
                     ->where('draft_token', $request->draft_token)
                     ->delete();
             }
+
+            $this->notifyPurchaseCredit(
+                $request,
+                $first?->bidhaa?->branch_id,
+                $request->saplaya ?: ($first?->bidhaa?->jina ?? 'Manunuzi'),
+                max(0, $batchTotal - $paidTotal)
+            );
 
             return response()->json([
                 'success' => true,
@@ -768,6 +791,26 @@ class PurchasesApiController extends Controller
             'from'         => $paginator->firstItem(),
             'to'           => $paginator->lastItem(),
         ];
+    }
+
+    private function notifyPurchaseCredit(Request $request, $branchId, ?string $supplierLabel, float $remainingDebt): void
+    {
+        if ($remainingDebt <= 0.001) {
+            return;
+        }
+
+        $service = app(\App\Services\NotificationService::class);
+        $service->send(
+            $this->companyId($request),
+            $branchId ? (int) $branchId : null,
+            ['boss', 'mkubwa'],
+            'purchase.credit',
+            'Manunuzi ya mkopo',
+            'Manunuzi ya ' . ($supplierLabel ?: 'bidhaa') . ' — deni Tsh ' . number_format($remainingDebt, 0),
+            ['route' => '/home/purchases'],
+            $service->actorRef($request->user()),
+            'important'
+        );
     }
 
     private function companyId(Request $request): ?int
