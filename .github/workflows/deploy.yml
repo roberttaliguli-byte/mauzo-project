@@ -14,12 +14,15 @@ jobs:
     steps:
       - name: Deploy over SSH
         uses: appleboy/ssh-action@v1.0.3
+        env:
+          FIREBASE_CREDENTIALS_B64: ${{ secrets.FIREBASE_CREDENTIALS_B64 }}
         with:
           host: ${{ secrets.MAUZO_SERVER_HOST }}
           username: root
           key: ${{ secrets.MAUZO_SSH_PRIVATE_KEY }}
           port: 22
           fingerprint: ${{ secrets.MAUZO_HOST_FINGERPRINT }}
+          envs: FIREBASE_CREDENTIALS_B64
           script: |
             set -e
 
@@ -28,6 +31,20 @@ jobs:
             echo "Pulling latest Laravel backend..."
             git fetch origin
             git reset --hard origin/main
+
+            if [ -n "$FIREBASE_CREDENTIALS_B64" ]; then
+              mkdir -p /var/www/mauzosheetai-secrets
+              printf '%s' "$FIREBASE_CREDENTIALS_B64" | base64 -d > /var/www/mauzosheetai-secrets/firebase.json
+              chgrp www-data /var/www/mauzosheetai-secrets /var/www/mauzosheetai-secrets/firebase.json 2>/dev/null || true
+              chmod 750 /var/www/mauzosheetai-secrets
+              chmod 640 /var/www/mauzosheetai-secrets/firebase.json
+              if grep -q '^FIREBASE_CREDENTIALS=' .env; then
+                sed -i 's|^FIREBASE_CREDENTIALS=.*|FIREBASE_CREDENTIALS=/var/www/mauzosheetai-secrets/firebase.json|' .env
+              else
+                echo 'FIREBASE_CREDENTIALS=/var/www/mauzosheetai-secrets/firebase.json' >> .env
+              fi
+              echo "Firebase credentials installed."
+            fi
 
             echo "Installing production dependencies..."
             composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader
