@@ -123,13 +123,28 @@ class OrdersApiController extends Controller
 
         $order = Order::where('company_id', $companyId)->with('creator')->find($id);
         if (!$order) {
-            return $this->jsonError('Oda haipatikani.', 404);
+            return $this->orderNotFound($companyId, $id);
         }
 
         return response()->json([
             'success' => true,
             'data'    => $this->orderPayload($order),
         ]);
+    }
+
+    /**
+     * Distinguishes "order does not exist" (404) from "order belongs to
+     * another branch of this company" (422, tell the user to switch),
+     * so a branch switch never surfaces as a dead ODA API.
+     */
+    private function orderNotFound(int $companyId, int $id)
+    {
+        $existsElsewhere = Order::withoutGlobalScope('branch')
+            ->where('company_id', $companyId)->whereKey($id)->exists();
+
+        return $existsElsewhere
+            ? $this->jsonError('Oda hii ni ya tawi lingine. Badilisha tawi kwenye kichwa cha programu kwanza.', 422)
+            : $this->jsonError('Oda haipatikani.', 404);
     }
 
     public function store(Request $request)
@@ -158,13 +173,38 @@ class OrdersApiController extends Controller
             'delivery_fee'             => 'nullable|numeric|min:0',
         ]);
 
+        // The active branch resolved from X-Branch-Id: every product on
+        // an order must belong to it. Looking products up through the
+        // branch global scope alone produced a bare "Bidhaa haipatikani"
+        // 404 whenever the picker held another branch's product (the
+        // reported branch-switch ODA failure), so resolve explicitly
+        // and explain a branch mismatch instead.
+        $branchContext = app(\App\Services\BranchContext::class);
+        $activeBranchId = $branchContext->hasSpecificBranch()
+            ? (int) $branchContext->branchId()
+            : null;
+
         // Server-side pricing: never trust client totals.
         $lines = [];
         $subtotal = 0.0;
+        $orderBranchId = $activeBranchId;
         foreach ($data['items'] as $index => $line) {
-            $bidhaa = Bidhaa::where('company_id', $companyId)->find($line['bidhaa_id']);
+            $bidhaa = Bidhaa::withoutGlobalScope('branch')
+                ->where('company_id', $companyId)->find($line['bidhaa_id']);
             if (!$bidhaa) {
                 return $this->jsonError('Bidhaa haipatikani.', 404);
+            }
+            $productBranchId = isset($bidhaa->branch_id) && $bidhaa->branch_id ? (int) $bidhaa->branch_id : null;
+            if ($activeBranchId !== null && $productBranchId !== null && $productBranchId !== $activeBranchId) {
+                return $this->jsonError(
+                    "Bidhaa {$bidhaa->jina} ni ya tawi lingine. Badilisha tawi kwenye kichwa cha programu kwanza.",
+                    422
+                );
+            }
+            if ($orderBranchId === null) {
+                $orderBranchId = $productBranchId;
+            } elseif ($productBranchId !== null && $productBranchId !== $orderBranchId) {
+                return $this->jsonError('Oda haiwezi kuchanganya bidhaa za matawi tofauti.', 422);
             }
 
             $qty   = (float) $line['idadi'];
@@ -233,7 +273,7 @@ class OrdersApiController extends Controller
         try {
             return DB::transaction(function () use (
                 $request, $companyId, $data, $lines, $subtotal, $discount, $deliveryFee,
-                $total, $actor, $orderType, $isPaid
+                $total, $actor, $orderType, $isPaid, $orderBranchId
             ) {
                 // Lock every product row, then distribute any order-level
                 // discount across lines so a paid order's Mauzo rows sum
@@ -273,7 +313,10 @@ class OrdersApiController extends Controller
                     ];
                 }
 
-                $branchId = $locked[0]['bidhaa']->branch_id ?? null;
+                // Stamp the order with the ACTIVE branch (validated above
+                // against every line), never blindly with the first
+                // product's branch.
+                $branchId = $orderBranchId ?? ($locked[0]['bidhaa']->branch_id ?? null);
                 $orderNumber = app(\App\Services\BranchService::class)
                     ->nextOrderNumber($companyId, $branchId ? (int) $branchId : null);
 
@@ -387,7 +430,7 @@ class OrdersApiController extends Controller
 
         $order = Order::where('company_id', $companyId)->find($id);
         if (!$order) {
-            return $this->jsonError('Oda haipatikani.', 404);
+            return $this->orderNotFound($companyId, $id);
         }
 
         $oldStatus = $order->status;
@@ -544,7 +587,7 @@ class OrdersApiController extends Controller
 
         $order = Order::where('company_id', $companyId)->find($id);
         if (!$order) {
-            return $this->jsonError('Oda haipatikani.', 404);
+            return $this->orderNotFound($companyId, $id);
         }
 
         try {
@@ -708,6 +751,7 @@ class OrdersApiController extends Controller
 
         return [
             'id'                 => (int) $order->id,
+            'branch_id'          => isset($order->branch_id) && $order->branch_id ? (int) $order->branch_id : null,
             'order_number'       => $order->order_number,
             'customer_id'        => $order->customer_id ? (int) $order->customer_id : null,
             'customer_name'      => $order->customer_name,

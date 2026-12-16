@@ -283,26 +283,18 @@ class ReportsApiController extends Controller
         }
 
         $companyId = $this->companyId($request);
-        if (!$companyId) {
-            // Platform admin (no company): not an error — just no
-            // company users to show in this own-company view.
-            if ($actor instanceof User) {
-                return response()->json([
-                    'success' => true,
-                    'data'    => [
-                        'summary' => [
-                            'totalUsers'      => 0,
-                            'downloadedApp'   => 0,
-                            'neverDownloaded' => 0,
-                            'onlineNow'       => 0,
-                            'loggedInToday'   => 0,
-                        ],
-                        'users'   => [],
-                    ],
-                ]);
-            }
+        // Platform admin (role=admin, company-less): app users span ALL
+        // companies. Previously this returned an empty list for admins,
+        // which made the App Users screen look broken/empty. Bosses and
+        // mkubwa employees stay scoped to their own company.
+        $isPlatformAdmin = $actor instanceof User && !$companyId
+            && strtolower((string) $actor->role) === 'admin';
+        if (!$companyId && !$isPlatformAdmin) {
             return $this->err403();
         }
+        $companyNames = $isPlatformAdmin
+            ? \App\Models\Company::query()->pluck('company_name', 'id')
+            : collect();
 
         $toCarbon = function ($v) {
             if (!$v) return null;
@@ -317,9 +309,17 @@ class ReportsApiController extends Controller
             return $max;
         };
 
-        $bosses    = User::with('preferredBranch')->where('company_id', $companyId)->get();
-        $employees = Wafanyakazi::with(['preferredBranch', 'primaryBranch'])
-            ->where('company_id', $companyId)->get();
+        if ($isPlatformAdmin) {
+            // Every registered shop account; other platform admins are
+            // staff, not app customers, so they are excluded here.
+            $bosses    = User::with('preferredBranch')
+                ->whereRaw('LOWER(role) = ?', ['boss'])->get();
+            $employees = Wafanyakazi::with(['preferredBranch', 'primaryBranch'])->get();
+        } else {
+            $bosses    = User::with('preferredBranch')->where('company_id', $companyId)->get();
+            $employees = Wafanyakazi::with(['preferredBranch', 'primaryBranch'])
+                ->where('company_id', $companyId)->get();
+        }
 
         // ── Mobile Sanctum tokens (legacy + current evidence of app use)
         $tokenAgg = [];
@@ -351,8 +351,11 @@ class ReportsApiController extends Controller
         $histAgg = [];
         $histLatest = [];
         if (Schema::hasColumn('login_histories', 'source')) {
-            $aggUsers = LoginHistory::where('company_id', $companyId)
-                ->where('source', 'mobile')->whereNotNull('user_id')
+            $histScope = fn ($q) => $isPlatformAdmin
+                ? $q->where('source', 'mobile')
+                : $q->where('company_id', $companyId)->where('source', 'mobile');
+            $aggUsers = $histScope(LoginHistory::query())
+                ->whereNotNull('user_id')
                 ->groupBy('user_id')
                 ->selectRaw('user_id as k, COUNT(*) as c, MIN(login_at) as first_at, MAX(login_at) as last_at')
                 ->get();
@@ -363,8 +366,8 @@ class ReportsApiController extends Controller
                     'last'  => $toCarbon($r->last_at),
                 ];
             }
-            $aggEmps = LoginHistory::where('company_id', $companyId)
-                ->where('source', 'mobile')->whereNotNull('mfanyakazi_id')
+            $aggEmps = $histScope(LoginHistory::query())
+                ->whereNotNull('mfanyakazi_id')
                 ->groupBy('mfanyakazi_id')
                 ->selectRaw('mfanyakazi_id as k, COUNT(*) as c, MIN(login_at) as first_at, MAX(login_at) as last_at')
                 ->get();
@@ -375,9 +378,8 @@ class ReportsApiController extends Controller
                     'last'  => $toCarbon($r->last_at),
                 ];
             }
-            $recent = LoginHistory::where('company_id', $companyId)
-                ->where('source', 'mobile')
-                ->orderByDesc('login_at')->limit(500)
+            $recent = $histScope(LoginHistory::query())
+                ->orderByDesc('login_at')->limit($isPlatformAdmin ? 5000 : 500)
                 ->get(['user_id', 'mfanyakazi_id', 'app_version', 'device_name']);
             foreach ($recent as $r) {
                 $key = $r->mfanyakazi_id ? 'employee:' . $r->mfanyakazi_id : 'boss:' . $r->user_id;
@@ -393,7 +395,7 @@ class ReportsApiController extends Controller
         $onlineCutoff = Carbon::now()->subMinutes(10);
         $today = Carbon::today();
 
-        $build = function (string $type, int $id, ?string $name, ?string $username, ?string $role, ?string $uwezo, ?string $branchName, $lastLoginAt, $lastActivityAt, $loginCount) use ($tokenAgg, $histAgg, $histLatest, $maxOf, $toCarbon, $onlineCutoff) {
+        $build = function (string $type, int $id, ?string $name, ?string $username, ?string $role, ?string $uwezo, ?string $branchName, $lastLoginAt, $lastActivityAt, $loginCount, ?string $email = null, ?string $companyName = null, ?int $rowCompanyId = null) use ($tokenAgg, $histAgg, $histLatest, $maxOf, $toCarbon, $onlineCutoff) {
             $key = $type . ':' . $id;
             $tok = $tokenAgg[$key] ?? null;
             $his = $histAgg[$key] ?? null;
@@ -412,6 +414,9 @@ class ReportsApiController extends Controller
                 'role'            => $role,
                 'uwezo'           => $uwezo,
                 'branchName'      => $branchName,
+                'email'           => $email,
+                'companyName'     => $companyName,
+                'companyId'       => $rowCompanyId,
                 'hasApp'          => $hasApp,
                 'firstAppLoginAt' => $firstApp?->toIso8601String(),
                 'lastAppLoginAt'  => $lastApp?->toIso8601String(),
@@ -425,15 +430,24 @@ class ReportsApiController extends Controller
             ];
         };
 
+        $hasEmpEmail = Schema::hasColumn('wafanyakazis', 'barua_pepe');
         $rows = [];
         foreach ($bosses as $u) {
+            $cid = $u->company_id ? (int) $u->company_id : null;
             $rows[] = $build('boss', (int) $u->id, $u->name, $u->username, $u->role, null,
-                $u->preferredBranch?->name, $u->last_login_at, $u->last_activity_at ?? null, $u->login_count ?? 0);
+                $u->preferredBranch?->name, $u->last_login_at, $u->last_activity_at ?? null, $u->login_count ?? 0,
+                $u->email ?? null,
+                $isPlatformAdmin ? ($companyNames[$cid] ?? null) : null,
+                $cid);
         }
         foreach ($employees as $e) {
             $branch = $e->preferredBranch?->name ?? $e->primaryBranch?->name;
+            $cid = $e->company_id ? (int) $e->company_id : null;
             $rows[] = $build('employee', (int) $e->id, $e->jina, $e->username, $e->role ?? 'mfanyakazi', $e->uwezo,
-                $branch, $e->last_login_at, $e->last_activity_at ?? null, $e->login_count ?? 0);
+                $branch, $e->last_login_at, $e->last_activity_at ?? null, $e->login_count ?? 0,
+                $hasEmpEmail ? ($e->barua_pepe ?? null) : null,
+                $isPlatformAdmin ? ($companyNames[$cid] ?? null) : null,
+                $cid);
         }
 
         usort($rows, function ($a, $b) {
@@ -459,6 +473,85 @@ class ReportsApiController extends Controller
             'data'    => [
                 'summary' => $summary,
                 'users'   => $rows,
+            ],
+        ]);
+    }
+
+    /* ─────────────────────────────────────────────────────────
+     | GET /api/uchambuzi/companies  (platform admin only)
+     | Company Registered: every company registered on MauzoSheet with
+     | its registration/package details, branches and user counts.
+     | The platform admin is company-less, so (unlike the company-
+     | scoped endpoints) this deliberately spans all companies.
+     ───────────────────────────────────────────────────────── */
+    public function registeredCompanies(Request $request)
+    {
+        $actor = $request->user();
+        if (!$actor instanceof User
+            || strtolower((string) $actor->role) !== 'admin') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Sehemu hii ni kwa msimamizi mkuu (admin) pekee.',
+            ], 403);
+        }
+
+        $companies = \App\Models\Company::query()
+            ->with([
+                'branches' => fn ($q) => $q->select(
+                    array_values(array_intersect(
+                        ['id', 'company_id', 'name', 'code', 'location', 'is_active', 'is_default'],
+                        Schema::getColumnListing('branches')
+                    ))
+                ),
+            ])
+            ->withCount(['users', 'wafanyakazi', 'branches'])
+            ->orderByDesc('created_at')
+            ->get();
+
+        $data = $companies->map(function (\App\Models\Company $c) {
+            $packageActive = $c->hasActivePackage();
+
+            return [
+                'id'                    => (int) $c->id,
+                'company_name'          => $c->company_name,
+                'owner_name'            => $c->owner_name,
+                'email'                 => $c->email,
+                'phone'                 => $c->phone,
+                'location'              => $c->location,
+                'region'                => $c->region,
+                'business_type'         => $c->business_type,
+                'package'               => $c->package,
+                'package_start'         => $c->package_start?->toIso8601String(),
+                'package_end'           => $c->package_end?->toIso8601String(),
+                'package_active'        => $packageActive,
+                'is_verified'           => (bool) ($c->is_verified ?? false),
+                'is_user_approved'      => (bool) ($c->is_user_approved ?? false),
+                'merged_into_company_id' => $c->merged_into_company_id ? (int) $c->merged_into_company_id : null,
+                'created_at'            => $c->created_at?->toIso8601String(),
+                'users_count'           => (int) ($c->users_count ?? 0),
+                'employees_count'       => (int) ($c->wafanyakazi_count ?? 0),
+                'branches_count'        => (int) ($c->branches_count ?? 0),
+                'branches'              => $c->branches->map(fn ($b) => [
+                    'id'         => (int) $b->id,
+                    'name'       => $b->name,
+                    'code'       => $b->code ?? null,
+                    'location'   => $b->location ?? null,
+                    'is_active'  => (bool) ($b->is_active ?? true),
+                    'is_default' => (bool) ($b->is_default ?? false),
+                ])->values()->all(),
+            ];
+        });
+
+        return response()->json([
+            'success' => true,
+            'data'    => [
+                'summary' => [
+                    'totalCompanies' => $data->count(),
+                    'activePackages' => $data->where('package_active', true)->count(),
+                    'totalBranches'  => (int) $data->sum('branches_count'),
+                    'totalUsers'     => (int) $data->sum(fn ($c) => $c['users_count'] + $c['employees_count']),
+                ],
+                'companies' => $data->values()->all(),
             ],
         ]);
     }

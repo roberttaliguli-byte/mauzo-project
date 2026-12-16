@@ -229,6 +229,8 @@ Route::middleware(['auth:sanctum', 'branch.resolve'])->group(function () {
         Route::get('/kampuni',     [ReportsApiController::class, 'kampuni']);
         Route::get('/historia',    [ReportsApiController::class, 'historia']);
         Route::get('/app-users',   [ReportsApiController::class, 'appUsers']);
+        // Company Registered — platform admin only (enforced in controller).
+        Route::get('/companies',   [ReportsApiController::class, 'registeredCompanies']);
         Route::get('/wauzaji',     [ReportsApiController::class, 'wauzaji']);
         Route::get('/user-report', [ReportsApiController::class, 'userReport']);
         // Business report generator (Ripoti za Biashara) — same controller
