@@ -481,6 +481,20 @@ $todayNbcRepayments = Marejesho::where('company_id', $companyId)
         
         // ✅ Add activity logging for new debt
         ActivityHelper::log('debt_created', "Deni jipya: {$debt->jina_mkopaji} - {$bidhaa->jina} - Tsh " . number_format($debt->jumla, 0), $debt, $debt->jumla);
+
+        // Push to phones (mirrors the mobile kopesha notification).
+        $notifyService = app(\App\Services\NotificationService::class);
+        $notifyService->send(
+            $companyId ? (int) $companyId : null,
+            isset($debt->branch_id) && $debt->branch_id ? (int) $debt->branch_id : (isset($bidhaa->branch_id) && $bidhaa->branch_id ? (int) $bidhaa->branch_id : null),
+            ['boss', 'mkubwa'],
+            'debt.created',
+            'Deni jipya',
+            "Mkopaji: {$debt->jina_mkopaji} — Tsh " . number_format((float) $debt->jumla, 0),
+            ['route' => '/home/debts', 'debt_id' => $debt->id],
+            $notifyService->actorRef(Auth::guard('web')->user() ?? Auth::guard('mfanyakazi')->user()),
+            'important'
+        );
         
         return redirect()->route('madeni.index')
             ->with('success', 'Deni limehifadhiwa kikamilifu!');

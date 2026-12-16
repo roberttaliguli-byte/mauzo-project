@@ -16,6 +16,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Facades\Storage;
+use App\Services\NotificationService;
 
 class OrderController extends Controller
 {
@@ -43,6 +44,28 @@ class OrderController extends Controller
     {
         $user = $this->getAuthUser();
         return $user ? $user->id : null;
+    }
+
+    /** Push an order event to phones — same payload as OrdersApiController. */
+    private function notifyOrder(?int $companyId, ?int $branchId, array $audiences, string $type, string $title, string $body, $order, $actorUser, string $priority): void
+    {
+        $service = app(NotificationService::class);
+        $service->send(
+            $companyId,
+            $branchId,
+            $audiences,
+            $type,
+            $title,
+            $body,
+            [
+                'route' => '/home/orders',
+                'order_id' => $order->id ?? null,
+                'order_number' => $order->order_number ?? null,
+                'status' => $order->status ?? null,
+            ],
+            $service->actorRef($actorUser),
+            $priority
+        );
     }
 
     private function getCompanyName()
@@ -440,6 +463,18 @@ class OrderController extends Controller
 
             DB::commit();
 
+            // Push to phones (same audiences/payloads as the mobile API),
+            // so orders placed on the web reach the app immediately.
+            $branchId = isset($order->branch_id) && $order->branch_id ? (int) $order->branch_id : null;
+            $this->notifyOrder($companyId, $branchId, ['boss', 'mkubwa', 'staff'], 'order.created', 'Oda mpya',
+                "Oda {$orderNumber} — {$order->customer_name}, Tsh " . number_format($order->total, 0),
+                $order, $user, 'important');
+            if ($request->status === 'paid') {
+                $this->notifyOrder($companyId, $branchId, ['boss', 'mkubwa'], 'order.paid', 'Oda imelipiwa',
+                    "Oda {$orderNumber} imelipiwa Tsh " . number_format($order->total, 0),
+                    $order, $user, 'important');
+            }
+
             return response()->json([
                 'success' => true,
                 'message' => $request->status === 'paid' ? 'Order paid and generated successfully!' : 'Order saved successfully!',
@@ -588,6 +623,22 @@ class OrderController extends Controller
             $order->save();
             DB::commit();
 
+            // Push status changes to phones (mirrors OrdersApiController).
+            if ($oldStatus !== $newStatus) {
+                $statusMeta = [
+                    'confirmed' => [['mkubwa', 'staff'], 'order.confirmed', 'Oda imethibitishwa', 'info'],
+                    'paid'      => [['boss', 'mkubwa'], 'order.paid', 'Oda imelipiwa', 'important'],
+                    'cancelled' => [['boss', 'mkubwa', 'staff'], 'order.cancelled', 'Oda imeghairiwa', 'important'],
+                ];
+                if (isset($statusMeta[$newStatus])) {
+                    [$audiences, $type, $title, $priority] = $statusMeta[$newStatus];
+                    $branchId = isset($order->branch_id) && $order->branch_id ? (int) $order->branch_id : null;
+                    $this->notifyOrder($companyId, $branchId, $audiences, $type, $title,
+                        "Oda {$order->order_number} — Tsh " . number_format((float) $order->total, 0),
+                        $order, $user, $priority);
+                }
+            }
+
             return response()->json([
                 'success' => true,
                 'message' => 'Order status updated successfully!',
@@ -650,8 +701,13 @@ class OrderController extends Controller
                 $orderTotal
             );
             
+            $branchId = isset($order->branch_id) && $order->branch_id ? (int) $order->branch_id : null;
             $order->delete();
             DB::commit();
+
+            $this->notifyOrder($companyId, $branchId, ['boss', 'mkubwa'], 'order.deleted', 'Oda imefutwa',
+                "Oda {$orderNumber} imefutwa — Tsh " . number_format($orderTotal, 0),
+                $order, $user, 'info');
 
             return response()->json([
                 'success' => true,

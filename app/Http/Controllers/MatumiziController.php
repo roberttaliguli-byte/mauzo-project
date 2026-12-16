@@ -250,6 +250,21 @@ class MatumiziController extends Controller
         ]);
               ActivityHelper::logExpense($matumizi, $matumizi->maelezo, $matumizi->gharama);
 
+        // Push to phones (mirrors the mobile expense notification; the
+        // web actor is excluded by actorRef, everyone else is told).
+        $notifyService = app(\App\Services\NotificationService::class);
+        $notifyService->send(
+            $companyId,
+            isset($matumizi->branch_id) && $matumizi->branch_id ? (int) $matumizi->branch_id : null,
+            ['boss', 'mkubwa'],
+            'expense.created',
+            'Matumizi mapya',
+            ($aina ?: 'Matumizi') . " — Tsh " . number_format((float) $request->gharama, 0),
+            ['route' => '/home/expenses', 'expense_id' => $matumizi->id],
+            $notifyService->actorRef($this->getAuthUser()),
+            'important'
+        );
+
         if ($request->ajax()) {
             return response()->json([
                 'success' => true,

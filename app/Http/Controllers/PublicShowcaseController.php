@@ -951,6 +951,52 @@ class PublicShowcaseController extends Controller
 
             DB::commit();
 
+            // Push the placed order to staff phones (same payload as the
+            // mobile/web order flows). Actor is the customer, so nobody
+            // is excluded.
+            try {
+                $notify = app(\App\Services\NotificationService::class);
+                $showcaseBranchId = isset($order->branch_id) && $order->branch_id
+                    ? (int) $order->branch_id
+                    : ($defaultBranchId ? (int) $defaultBranchId : null);
+                $notify->send(
+                    (int) $company->id,
+                    $showcaseBranchId,
+                    ['boss', 'mkubwa', 'staff'],
+                    'order.created',
+                    'Oda mpya',
+                    "Oda {$orderNumber} — {$order->customer_name}, Tsh " . number_format($total, 0),
+                    [
+                        'route' => '/home/orders',
+                        'order_id' => $order->id,
+                        'order_number' => $orderNumber,
+                        'status' => $order->status,
+                    ],
+                    null,
+                    'important'
+                );
+                if ($orderStatus === 'paid') {
+                    $notify->send(
+                        (int) $company->id,
+                        $showcaseBranchId,
+                        ['boss', 'mkubwa'],
+                        'order.paid',
+                        'Oda imelipiwa',
+                        "Oda {$orderNumber} imelipiwa Tsh " . number_format($total, 0),
+                        [
+                            'route' => '/home/orders',
+                            'order_id' => $order->id,
+                            'order_number' => $orderNumber,
+                            'status' => 'paid',
+                        ],
+                        null,
+                        'important'
+                    );
+                }
+            } catch (\Throwable $e) {
+                Log::warning('Showcase order push failed: ' . $e->getMessage());
+            }
+
             return response()->json([
                 'success' => true,
                 'message' => $orderStatus === 'paid' ? 'Order paid successfully!' : 'Order placed successfully!',

@@ -54,6 +54,56 @@ class MauzoController extends Controller
             ->nextSalesReceiptNo($companyId ? (int) $companyId : null, $branchId ? (int) $branchId : null);
     }
 
+    /** The signed-in web/mfanyakazi actor (for push actor-exclusion). */
+    private function webActor()
+    {
+        return Auth::guard('web')->user() ?? Auth::guard('mfanyakazi')->user();
+    }
+
+    /** Mirror of SalesApiController::notifyBackdatedSale for web sales. */
+    private function notifyBackdatedSale($companyId, $branchId, string $productName, $quantity, float $total, Carbon $saleDate, bool $isKikapu = false): void
+    {
+        $actor = $this->webActor();
+        $service = app(\App\Services\NotificationService::class);
+        $actorName = $actor ? ($actor->jina ?? $actor->name ?? 'Mfanyakazi') : 'Mfanyakazi';
+        $detail = $isKikapu
+            ? "{$actorName} ameuzisha kikapu (bidhaa {$quantity}) kwa Tsh " . number_format($total, 0)
+            : "{$actorName} ameuza {$productName} x {$quantity} kwa Tsh " . number_format($total, 0);
+
+        $service->send(
+            $companyId ? (int) $companyId : null,
+            $branchId ? (int) $branchId : null,
+            ['boss', 'mkubwa'],
+            'sale.backdated',
+            'Uuzaji wa nyuma',
+            $detail . ' — tarehe ' . $saleDate->format('d/m/Y'),
+            ['route' => '/home/sales'],
+            $service->actorRef($actor),
+            'important'
+        );
+    }
+
+    /** Mirror of SalesApiController::notifyDebtCreated for web kopesha sales. */
+    private function notifyDebtCreated($companyId, $branchId, string $borrowerName, float $total, int $itemCount): void
+    {
+        $service = app(\App\Services\NotificationService::class);
+        $body = $itemCount > 1
+            ? "Mkopaji: {$borrowerName} — bidhaa {$itemCount}, Tsh " . number_format($total, 0)
+            : "Mkopaji: {$borrowerName} — Tsh " . number_format($total, 0);
+
+        $service->send(
+            $companyId ? (int) $companyId : null,
+            $branchId ? (int) $branchId : null,
+            ['boss', 'mkubwa'],
+            'debt.created',
+            'Deni jipya',
+            $body,
+            ['route' => '/home/debts'],
+            $service->actorRef($this->webActor()),
+            'important'
+        );
+    }
+
     private function checkDoubleSaleInController($bidhaaId, $companyId)
     {
         $recentSale = Mauzo::where('company_id', $companyId)
@@ -545,6 +595,10 @@ class MauzoController extends Controller
             $mauzo->save();
             ActivityHelper::logSale($mauzo, $bidhaa->jina, $mauzo->jumla);
 
+            if ($this->webActor() instanceof \App\Models\Wafanyakazi && !$saleDate->isToday()) {
+                $this->notifyBackdatedSale($companyId, $bidhaa->branch_id, $bidhaa->jina, $request->idadi, (float) $finalTotal, $saleDate);
+            }
+
             // Send SMS receipt if requested
             $sendReceipt = $request->input('send_receipt', false);
             if ($sendReceipt == '1' || $sendReceipt === true || $sendReceipt === 'true') {
@@ -804,6 +858,8 @@ class MauzoController extends Controller
                 $deni->save();
             }
 
+            $this->notifyDebtCreated($companyId, $bidhaa->branch_id ?? null, (string) $deni->jina_mkopaji, (float) $deni->jumla, 1);
+
             return response()->json([
                 'success' => true, 
                 'message' => 'Deni limerekodiwa kikamilifu!', 
@@ -919,6 +975,12 @@ class MauzoController extends Controller
                 
                 $mauzo->save();
                 ActivityHelper::logSale($mauzo, $bidhaa->jina, $mauzo->jumla);
+            }
+
+            if ($this->webActor() instanceof \App\Models\Wafanyakazi && !$saleDate->isToday()) {
+                $barcodeTotal = (float) Mauzo::where('company_id', $companyId)->where('receipt_no', $receiptNo)->sum('jumla');
+                $barcodeBranchId = Mauzo::where('company_id', $companyId)->where('receipt_no', $receiptNo)->value('branch_id');
+                $this->notifyBackdatedSale($companyId, $barcodeBranchId, '', count($items), $barcodeTotal, $saleDate, true);
             }
 
             return response()->json(['success' => true, 'message' => 'Mauzo yamerekodiwa kikamilifu!', 'notification' => 'Mauzo yamefanikiwa!', 'receipt_no' => $receiptNo]);
@@ -1046,6 +1108,12 @@ class MauzoController extends Controller
             }
 
             DB::commit();
+
+            if ($this->webActor() instanceof \App\Models\Wafanyakazi && !$saleDate->isToday()) {
+                $kikapuTotal = (float) Mauzo::where('company_id', $companyId)->where('receipt_no', $receiptNo)->sum('jumla');
+                $kikapuBranchId = Mauzo::where('company_id', $companyId)->where('receipt_no', $receiptNo)->value('branch_id');
+                $this->notifyBackdatedSale($companyId, $kikapuBranchId, '', count($request->items), $kikapuTotal, $saleDate, true);
+            }
             
             if ($sendReceipt && $sendToPhone) {
                 $sales = Mauzo::with('bidhaa')
@@ -1178,6 +1246,8 @@ class MauzoController extends Controller
                 'anapoishi' => $request->anapoishi ?? null,
             ]);
 
+            $loanTotal = 0.0;
+            $loanBranchId = null;
             foreach ($items as $item) {
                 $bidhaa = Bidhaa::where('id', $item['bidhaa_id'])->where('company_id', $companyId)->first();
                 if (!$bidhaa) {
@@ -1238,9 +1308,16 @@ class MauzoController extends Controller
                 
                 // Add activity logging for each loan item
                 ActivityHelper::log('debt_created', "Deni jipya: {$request->jina_mkopaji} - {$bidhaa->jina} - Tsh " . number_format($jumla, 0), $debt, $jumla);
+
+                $loanTotal += (float) $jumla;
+                if ($loanBranchId === null && isset($bidhaa->branch_id)) {
+                    $loanBranchId = $bidhaa->branch_id;
+                }
             }
 
             DB::commit();
+
+            $this->notifyDebtCreated($companyId, $loanBranchId, (string) $request->jina_mkopaji, $loanTotal, is_array($items) ? count($items) : 1);
             return response()->json(['success' => true, 'message' => 'Bidhaa zimekopeshwa kwa mafanikio!', 'notification' => 'Mikopo imefanikiwa!']);
 
         } catch (\Exception $e) {
