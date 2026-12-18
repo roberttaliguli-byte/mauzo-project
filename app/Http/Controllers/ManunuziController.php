@@ -42,7 +42,8 @@ class ManunuziController extends Controller
     public function index(Request $request)
     {
         $companyId = $this->getCompanyId();
-        $perPage = $request->input('per_page', 10);
+        $perPage = (int) $request->input('per_page', 25);
+        if ($perPage < 1) $perPage = 25;
         $userId = $this->getAuthenticatedUser()->id;
 
         $query = Manunuzi::with(['bidhaa:id,jina,aina,kipimo,bei_kuuza', 'creator:id,name'])
@@ -504,6 +505,45 @@ class ManunuziController extends Controller
         return response()->json(['success' => true, 'message' => 'Draft imefutwa!']);
     }
 
+    /** Bulk-delete several drafts (by draft_token) owned by the current user at once. */
+    public function bulkDeleteDrafts(Request $request)
+    {
+        $companyId = $this->getCompanyId();
+        $userId = $this->getAuthenticatedUser()->id;
+
+        $validator = Validator::make($request->all(), [
+            'draft_tokens'   => 'required|array|min:1|max:200',
+            'draft_tokens.*' => 'string|max:255',
+        ]);
+        if ($validator->fails()) return response()->json(['success' => false, 'message' => 'Chagua drafts za kufuta kwanza', 'errors' => $validator->errors()], 422);
+
+        $tokens = array_values(array_unique($request->input('draft_tokens', [])));
+
+        $foundTokens = Manunuzi::where('company_id', $companyId)
+            ->where('draft_owner_id', $userId)
+            ->where('status', 'draft')
+            ->whereIn('draft_token', $tokens)
+            ->distinct()
+            ->pluck('draft_token');
+
+        $deletedRows = Manunuzi::where('company_id', $companyId)
+            ->where('draft_owner_id', $userId)
+            ->where('status', 'draft')
+            ->whereIn('draft_token', $tokens)
+            ->delete();
+
+        if (!$deletedRows) {
+            return response()->json(['success' => false, 'message' => 'Hakuna drafts zilizopatikana'], 404);
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Drafts ' . $foundTokens->count() . ' zimefutwa!',
+            'deleted_drafts' => $foundTokens->count(),
+            'deleted_rows' => $deletedRows,
+        ]);
+    }
+
     public function finalizeDraft(Request $request, $draftToken)
     {
         $companyId = $this->getCompanyId();
@@ -632,6 +672,68 @@ class ManunuziController extends Controller
             if ($bidhaa) $bidhaa->decrement('idadi', $manunuzi->idadi);
             $manunuzi->delete();
             return response()->json(['success' => true, 'message' => 'Manunuzi yamefutwa!']);
+        });
+    }
+
+    /**
+     * Bulk-delete selected manunuzi rows (same rules as destroy(): stock is
+     * reversed per product, auto-generated rows are skipped, foreign-company
+     * ids are ignored). Returns how many were deleted vs skipped.
+     */
+    public function bulkDestroy(Request $request)
+    {
+        if (!$this->canEditDeleteManunuzi()) return response()->json(['success' => false, 'message' => 'Huna ruhusa'], 403);
+        $companyId = $this->getCompanyId();
+
+        $validator = Validator::make($request->all(), [
+            'ids'   => 'required|array|min:1|max:2000',
+            'ids.*' => 'integer',
+        ]);
+        if ($validator->fails()) return response()->json(['success' => false, 'message' => 'Chagua manunuzi ya kufuta kwanza', 'errors' => $validator->errors()], 422);
+
+        $ids = array_values(array_unique(array_map('intval', $request->input('ids', []))));
+
+        return DB::transaction(function () use ($ids, $companyId) {
+            $rows = Manunuzi::where('company_id', $companyId)
+                ->whereIn('id', $ids)
+                ->get();
+
+            $deletableIds = [];
+            $stockByBidhaa = [];
+            $skippedAuto = 0;
+            foreach ($rows as $row) {
+                if ($row->is_auto_generated) { $skippedAuto++; continue; }
+                $deletableIds[] = $row->id;
+                if ($row->bidhaa_id) {
+                    $stockByBidhaa[$row->bidhaa_id] = ($stockByBidhaa[$row->bidhaa_id] ?? 0) + (float) $row->idadi;
+                }
+            }
+
+            foreach ($stockByBidhaa as $bidhaaId => $qty) {
+                if ($qty != 0) Bidhaa::where('id', $bidhaaId)->where('company_id', $companyId)->decrement('idadi', $qty);
+            }
+            if ($deletableIds) Manunuzi::whereIn('id', $deletableIds)->delete();
+
+            $deleted = count($deletableIds);
+            $skipped = count($ids) - $deleted;
+
+            if ($deleted === 0) {
+                return response()->json([
+                    'success' => false,
+                    'message' => $skippedAuto > 0
+                        ? 'Hakuna manunuzi yaliyofutwa. Zilizochaguliwa zimerekodiwa moja kwa moja wakati bidhaa ilipoingizwa; haziwezi kufutwa kwa sababu haziongezi stock.'
+                        : 'Hakuna manunuzi yaliyopatikana ya kufuta.',
+                    'deleted' => 0,
+                    'skipped' => $skipped,
+                ], 422);
+            }
+
+            return response()->json([
+                'success' => true,
+                'message' => "Manunuzi {$deleted} yamefutwa!" . ($skipped > 0 ? " ({$skipped} hayakufutwa)" : ''),
+                'deleted' => $deleted,
+                'skipped' => $skipped,
+            ]);
         });
     }
 

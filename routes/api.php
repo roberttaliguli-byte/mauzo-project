@@ -242,6 +242,7 @@ Route::middleware(['auth:sanctum', 'branch.resolve'])->group(function () {
     Route::prefix('manunuzi')->group(function () {
         Route::get('/',        [PurchasesApiController::class, 'index']);
         Route::post('/',       [PurchasesApiController::class, 'store']);
+        Route::post('/bulk-delete', [PurchasesApiController::class, 'bulkDestroy']);
         Route::get('/{id}',    [PurchasesApiController::class, 'show'])->whereNumber('id');
         Route::put('/{id}',    [PurchasesApiController::class, 'update'])->whereNumber('id');
         Route::delete('/{id}', [PurchasesApiController::class, 'destroy'])->whereNumber('id');
@@ -249,6 +250,7 @@ Route::middleware(['auth:sanctum', 'branch.resolve'])->group(function () {
 
         Route::get('/drafts',                [PurchasesApiController::class, 'listDrafts']);
         Route::post('/drafts',               [PurchasesApiController::class, 'saveDraft']);
+        Route::post('/drafts/bulk-delete',   [PurchasesApiController::class, 'bulkDeleteDrafts']);
         Route::get('/drafts/{token}',        [PurchasesApiController::class, 'loadDraft']);
         Route::delete('/drafts/{token}',     [PurchasesApiController::class, 'deleteDraft']);
         Route::post('/drafts/{token}/finalize', [PurchasesApiController::class, 'finalizeDraft']);

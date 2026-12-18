@@ -21,7 +21,7 @@ class PurchasesApiController extends Controller
         $companyId = $this->companyId($request);
         if (!$companyId) return $this->err403();
 
-        $perPage = max(1, (int) $request->input('per_page', 20));
+        $perPage = max(1, (int) $request->input('per_page', 25));
         $search  = trim((string) $request->input('search', ''));
         $from    = $request->input('start_date');
         $to      = $request->input('end_date');
@@ -301,6 +301,63 @@ class PurchasesApiController extends Controller
     }
 
     /* ─────────────────────────────────────────────────────
+     | POST /api/manunuzi/bulk-delete  { ids: [...] }
+     | Same rules as destroy(): stock reversed per product,
+     | auto-generated rows skipped, foreign ids ignored.
+     ───────────────────────────────────────────────────── */
+    public function bulkDestroy(Request $request)
+    {
+        $companyId = $this->companyId($request);
+        if (!$companyId) return $this->err403();
+
+        $request->validate([
+            'ids'   => 'required|array|min:1|max:2000',
+            'ids.*' => 'integer',
+        ]);
+
+        $ids = array_values(array_unique(array_map('intval', $request->input('ids', []))));
+
+        return DB::transaction(function () use ($ids, $companyId) {
+            $rows = Manunuzi::where('company_id', $companyId)
+                ->where('status', 'final')
+                ->whereIn('id', $ids)
+                ->get();
+
+            $deletableIds = [];
+            $stockByBidhaa = [];
+            $skippedAuto = 0;
+            foreach ($rows as $row) {
+                if ($row->is_auto_generated) { $skippedAuto++; continue; }
+                $deletableIds[] = $row->id;
+                if ($row->bidhaa_id) {
+                    $stockByBidhaa[$row->bidhaa_id] = ($stockByBidhaa[$row->bidhaa_id] ?? 0) + (float) $row->idadi;
+                }
+            }
+
+            foreach ($stockByBidhaa as $bidhaaId => $qty) {
+                if ($qty != 0) Bidhaa::where('id', $bidhaaId)->where('company_id', $companyId)->decrement('idadi', $qty);
+            }
+            if ($deletableIds) Manunuzi::whereIn('id', $deletableIds)->delete();
+
+            $deleted = count($deletableIds);
+            $skipped = count($ids) - $deleted;
+
+            if ($deleted === 0) {
+                return $this->err($skippedAuto > 0
+                    ? 'Hakuna manunuzi yaliyofutwa. Yaliyochaguliwa yaimerekodiwa moja kwa moja na haziwezi kufutwa.'
+                    : 'Hakuna manunuzi yaliyopatikana ya kufuta.', 422);
+            }
+
+            return response()->json([
+                'success' => true,
+                'message' => "Manunuzi {$deleted} yamefutwa!" . ($skipped > 0 ? " ({$skipped} hayakufutwa)" : ''),
+                'deleted' => $deleted,
+                'skipped' => $skipped,
+            ]);
+        });
+    }
+
+    /* ─────────────────────────────────────────────────────
      | DRAFTS
      ───────────────────────────────────────────────────── */
 
@@ -465,6 +522,43 @@ class PurchasesApiController extends Controller
         if (!$deleted) return $this->err('Draft haipatikani.', 404);
 
         return response()->json(['success' => true, 'message' => 'Draft imefutwa!']);
+    }
+
+    /** POST /api/manunuzi/drafts/bulk-delete  { draft_tokens: [...] } */
+    public function bulkDeleteDrafts(Request $request)
+    {
+        $companyId = $this->companyId($request);
+        if (!$companyId) return $this->err403();
+        $userId = $request->user()->id;
+
+        $request->validate([
+            'draft_tokens'   => 'required|array|min:1|max:200',
+            'draft_tokens.*' => 'string|max:255',
+        ]);
+
+        $tokens = array_values(array_unique($request->input('draft_tokens', [])));
+
+        $foundTokens = Manunuzi::where('company_id', $companyId)
+            ->where('draft_owner_id', $userId)
+            ->where('status', 'draft')
+            ->whereIn('draft_token', $tokens)
+            ->distinct()
+            ->pluck('draft_token');
+
+        $deletedRows = Manunuzi::where('company_id', $companyId)
+            ->where('draft_owner_id', $userId)
+            ->where('status', 'draft')
+            ->whereIn('draft_token', $tokens)
+            ->delete();
+
+        if (!$deletedRows) return $this->err('Hakuna drafts zilizopatikana.', 404);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Drafts ' . $foundTokens->count() . ' zimefutwa!',
+            'deleted_drafts' => $foundTokens->count(),
+            'deleted_rows' => $deletedRows,
+        ]);
     }
 
     public function finalizeDraft(Request $request, $token)

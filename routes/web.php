@@ -423,6 +423,7 @@ Route::middleware(['auth.any', 'branch.resolve'])->group(function () {
     });
     // ================================
 Route::get('/manunuzi/drafts', [ManunuziController::class, 'listDrafts'])->name('manunuzi.draft.list');
+Route::delete('/manunuzi/draft/bulk-delete', [ManunuziController::class, 'bulkDeleteDrafts'])->name('manunuzi.draft.bulkDelete');
 Route::post('/manunuzi/draft/save', [ManunuziController::class, 'saveDraft'])->name('manunuzi.draft.save');
 Route::put('/manunuzi/draft/{draftToken}/update', [ManunuziController::class, 'updateDraft'])->name('manunuzi.draft.update');
 Route::get('/manunuzi/draft/{draftToken}/load', [ManunuziController::class, 'loadDraft'])->name('manunuzi.draft.load');
@@ -433,6 +434,7 @@ Route::post('/manunuzi/draft/{draftToken}/finalize', [ManunuziController::class,
     Route::get('/manunuzi', [ManunuziController::class, 'index'])->name('manunuzi.index');
     Route::post('/manunuzi', [ManunuziController::class, 'store'])->name('manunuzi.store');
     Route::put('/manunuzi/{manunuzi}', [ManunuziController::class, 'update'])->name('manunuzi.update');
+    Route::delete('/manunuzi/bulk-delete', [ManunuziController::class, 'bulkDestroy'])->name('manunuzi.bulkDelete');
     Route::delete('/manunuzi/{manunuzi}', [ManunuziController::class, 'destroy'])->name('manunuzi.destroy');
 
     // ================================

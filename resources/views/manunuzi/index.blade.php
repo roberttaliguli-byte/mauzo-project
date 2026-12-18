@@ -71,10 +71,20 @@
             </div>
         </div>
 
+        @if($canEditDelete)
+        <div id="bulk-delete-bar" class="hidden bg-red-50 border border-red-200 rounded-lg px-3 py-2 flex flex-wrap justify-between items-center gap-2">
+            <span class="text-sm text-red-800"><i class="fas fa-trash mr-1"></i> <strong id="bulk-selected-count">0</strong> zilizochaguliwa</span>
+            <div class="flex gap-2">
+                <button type="button" onclick="window.manunuziManager?.confirmBulkDelete()" class="px-3 py-1.5 bg-red-600 text-white rounded hover:bg-red-700 text-xs font-medium"><i class="fas fa-trash mr-1"></i> Futa Zilizochaguliwa</button>
+                <button type="button" onclick="window.manunuziManager?.clearBulkSelection()" class="px-3 py-1.5 bg-white border border-red-300 text-red-700 rounded hover:bg-red-100 text-xs font-medium">Ondoa Uteuzi</button>
+            </div>
+        </div>
+        @endif
+
         <div class="bg-white rounded-lg border border-gray-200 shadow-sm overflow-hidden">
             <div class="overflow-x-auto">
                 <table class="w-full text-sm">
-                    <thead><tr class="bg-emerald-50"><th class="px-4 py-2 text-left font-medium text-emerald-800">Risiti</th><th class="px-4 py-2 text-left font-medium text-emerald-800">Tarehe</th><th class="px-4 py-2 text-left font-medium text-emerald-800 hidden sm:table-cell">Bidhaa</th><th class="px-4 py-2 text-center font-medium text-emerald-800">Idadi</th><th class="px-4 py-2 text-right font-medium text-emerald-800">Bei Nunua</th><th class="px-4 py-2 text-right font-medium text-emerald-800">Bei Uza</th><th class="px-4 py-2 text-left font-medium text-emerald-800 hidden lg:table-cell">Saplaya</th>@if($canEditDelete)<th class="px-4 py-2 text-center font-medium text-emerald-800 print:hidden">Vitendo</th>@endif</tr></thead>
+                    <thead><tr class="bg-emerald-50">@if($canEditDelete)<th class="px-4 py-2 text-center font-medium text-emerald-800 print:hidden"><input type="checkbox" id="select-all-manunuzi" class="w-4 h-4 accent-red-600" title="Chagua zote kwenye ukurasa huu"></th>@endif<th class="px-4 py-2 text-left font-medium text-emerald-800">Risiti</th><th class="px-4 py-2 text-left font-medium text-emerald-800">Tarehe</th><th class="px-4 py-2 text-left font-medium text-emerald-800 hidden sm:table-cell">Bidhaa</th><th class="px-4 py-2 text-center font-medium text-emerald-800">Idadi</th><th class="px-4 py-2 text-right font-medium text-emerald-800">Bei Nunua</th><th class="px-4 py-2 text-right font-medium text-emerald-800">Bei Uza</th><th class="px-4 py-2 text-left font-medium text-emerald-800 hidden lg:table-cell">Saplaya</th>@if($canEditDelete)<th class="px-4 py-2 text-center font-medium text-emerald-800 print:hidden">Vitendo</th>@endif</tr></thead>
                     <tbody id="manunuzi-tbody" class="divide-y divide-gray-100"></tbody>
                 </table>
             </div>
@@ -129,8 +139,22 @@
 
             <!-- DRAFTS PANEL -->
             <div id="drafts-panel" class="hidden mb-4 p-3 bg-amber-50 border border-amber-200 rounded">
-                <div class="flex items-center mb-2 text-sm font-bold text-amber-800"><i class="fas fa-clock mr-2"></i> Drafts Zako (Endelea baadaye)</div>
+                <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+                    <div class="flex items-center text-sm font-bold text-amber-800"><i class="fas fa-clock mr-2"></i> Drafts Zako (Endelea baadaye)</div>
+                    <label class="flex items-center gap-1 text-xs text-amber-800"><input type="checkbox" id="drafts-select-all" class="w-4 h-4 accent-red-600" onchange="toggleSelectAllDrafts(this.checked)"> Chagua zote kwenye ukurasa</label>
+                </div>
+                <div id="drafts-bulk-bar" class="hidden mb-2 bg-red-50 border border-red-200 rounded px-3 py-2 flex flex-wrap justify-between items-center gap-2">
+                    <span class="text-sm text-red-800"><i class="fas fa-trash mr-1"></i> <strong id="drafts-selected-count">0</strong> zilizochaguliwa</span>
+                    <div class="flex gap-2">
+                        <button type="button" onclick="confirmBulkDeleteDrafts()" class="px-3 py-1.5 bg-red-600 text-white rounded hover:bg-red-700 text-xs font-medium"><i class="fas fa-trash mr-1"></i> Futa Zilizochaguliwa</button>
+                        <button type="button" onclick="clearDraftSelection()" class="px-3 py-1.5 bg-white border border-red-300 text-red-700 rounded hover:bg-red-100 text-xs font-medium">Ondoa Uteuzi</button>
+                    </div>
+                </div>
                 <div id="drafts-list" class="space-y-2"></div>
+                <div id="drafts-pagination" class="hidden mt-2 flex flex-wrap justify-between items-center gap-2">
+                    <span id="drafts-info" class="text-sm text-gray-600"></span>
+                    <div id="drafts-links" class="flex items-center gap-1"></div>
+                </div>
             </div>
 
             <!-- Current draft indicator -->
@@ -183,12 +207,24 @@
                 <span id="calc-warning" class="text-red-600 font-bold hidden"><i class="fas fa-exclamation-triangle"></i> Bei ya kuuza ni chini ya bei ya kununua!</span>
             </div>
 
+            <div id="batch-bulk-bar" class="hidden mb-2 bg-red-50 border border-red-200 rounded px-3 py-2 flex flex-wrap justify-between items-center gap-2">
+                <span class="text-sm text-red-800"><i class="fas fa-trash mr-1"></i> <strong id="batch-selected-count">0</strong> zilizochaguliwa</span>
+                <div class="flex gap-2">
+                    <button type="button" onclick="removeSelectedBatchItems()" class="px-3 py-1.5 bg-red-600 text-white rounded hover:bg-red-700 text-xs font-medium"><i class="fas fa-trash mr-1"></i> Futa Zilizochaguliwa</button>
+                    <button type="button" onclick="clearBatchSelection()" class="px-3 py-1.5 bg-white border border-red-300 text-red-700 rounded hover:bg-red-100 text-xs font-medium">Ondoa Uteuzi</button>
+                </div>
+            </div>
+
             <div class="overflow-x-auto border rounded mb-4">
                 <table class="w-full text-sm">
-                    <thead class="bg-emerald-50 text-emerald-800"><tr><th class="px-3 py-2 text-left">Bidhaa</th><th class="px-3 py-2 text-center">Idadi</th><th class="px-3 py-2 text-right">Bei Nunua</th><th class="px-3 py-2 text-right">Bei Uza</th><th class="px-3 py-2 text-center">Futa</th></tr></thead>
-                    <tbody id="batch-cart-body" class="divide-y divide-gray-100"><tr><td colspan="5" class="text-center py-4 text-gray-500">Hakuna bidhaa kwenye risiti hii</td></tr></tbody>
-                    <tfoot class="bg-gray-100 font-bold"><tr><td class="px-3 py-2 text-right" colspan="2">JUMLA:</td><td class="px-3 py-2 text-right text-emerald-700" id="batch-total-cost">0.00</td><td colspan="2"></td></tr></tfoot>
+                    <thead class="bg-emerald-50 text-emerald-800"><tr><th class="px-3 py-2 text-center"><input type="checkbox" id="batch-select-all" class="w-4 h-4 accent-red-600" title="Chagua zote kwenye ukurasa huu" onchange="toggleSelectAllBatchItems(this.checked)"></th><th class="px-3 py-2 text-left">Bidhaa</th><th class="px-3 py-2 text-center">Idadi</th><th class="px-3 py-2 text-right">Bei Nunua</th><th class="px-3 py-2 text-right">Bei Uza</th><th class="px-3 py-2 text-center">Futa</th></tr></thead>
+                    <tbody id="batch-cart-body" class="divide-y divide-gray-100"><tr><td colspan="6" class="text-center py-4 text-gray-500">Hakuna bidhaa kwenye risiti hii</td></tr></tbody>
+                    <tfoot class="bg-gray-100 font-bold"><tr><td></td><td class="px-3 py-2 text-right" colspan="2">JUMLA:</td><td class="px-3 py-2 text-right text-emerald-700" id="batch-total-cost">0.00</td><td colspan="2"></td></tr></tfoot>
                 </table>
+                <div id="batch-cart-pagination" class="hidden px-3 py-2 border-t border-gray-200 flex flex-wrap justify-between items-center gap-2">
+                    <span id="batch-cart-info" class="text-sm text-gray-600"></span>
+                    <div id="batch-cart-links" class="flex items-center gap-1"></div>
+                </div>
             </div>
 
             <div class="flex flex-col sm:flex-row gap-2">
@@ -275,6 +311,24 @@
     </div>
 </div>
 
+<div id="bulk-delete-modal" class="modal fixed inset-0 z-50 flex items-center justify-center p-4 hidden">
+    <div class="modal-overlay absolute inset-0 bg-black opacity-50"></div>
+    <div class="modal-content bg-white rounded-lg shadow-lg w-full max-w-sm mx-auto z-50">
+        <div class="p-4 border-b border-gray-200"><h3 class="text-sm font-semibold text-gray-800">Thibitisha Kufuta Zilizochaguliwa</h3></div>
+        <div class="p-4">
+            <div class="text-center mb-4">
+                <i class="fas fa-exclamation-triangle text-red-500 text-2xl mb-2"></i>
+                <p class="text-gray-700 text-sm mb-1">Una uhakika unataka kufuta manunuzi <strong id="bulk-delete-count">0</strong> yaliyochaguliwa?</p>
+                <p class="text-gray-500 text-xs mt-2">Stock ya bidhaa husika itapunguzwa kulingana na idadi ya kila manunuzi. Hatua hii haiwezi kutenduliwa</p>
+            </div>
+            <div class="flex gap-2">
+                <button id="cancel-bulk-delete" class="flex-1 px-4 py-2 border border-gray-300 rounded text-gray-700 hover:bg-gray-50 text-sm">Ghairi</button>
+                <button id="confirm-bulk-delete" class="flex-1 px-4 py-2 bg-red-600 text-white rounded hover:bg-red-700 text-sm font-medium">Futa Zote</button>
+            </div>
+        </div>
+    </div>
+</div>
+
 <!-- NEW PRODUCT MODAL (for batch receipt) -->
 <div id="new-product-modal" class="modal fixed inset-0 z-50 flex items-center justify-center p-4 hidden">
     <div class="modal-overlay absolute inset-0 bg-black opacity-50"></div>
@@ -334,7 +388,8 @@
             this.totalManunuziCount = 0;
             this.currentSearchTerm = '';
             this.currentPage = 1;
-            this.perPage = 10;
+            this.perPage = 25;
+            this.selectedManunuziIds = new Set();
             this.isSearchActive = false;
             this.loadData();
             this.init();
@@ -358,7 +413,7 @@
 
         init() {
             this.setupTabs(); this.setupSearch(); this.setupBidhaaSearch(); this.setupForms();
-            this.setupActionButtons(); this.setupModals(); this.setupDateFilters(); this.setDefaultDates();
+            this.setupActionButtons(); this.setupModals(); this.setupDateFilters(); this.setDefaultDates(); this.setupBulkSelection();
             this.showTab(this.currentTab); this.renderTable(); this.updatePaginationInfo();
         }
 
@@ -406,6 +461,7 @@
             if (clearSearchBtn) clearSearchBtn.classList.add('hidden');
             this.isSearchActive = false;
             this.filteredData = [...this.allManunuziData];
+            this.selectedManunuziIds.clear();
             this.currentPage = 1;
             this.renderTable();
             this.updatePaginationInfo();
@@ -413,6 +469,7 @@
         }
 
         filterAllManunuzi(searchTerm) {
+            this.selectedManunuziIds.clear();
             this.currentPage = 1;
             if (!searchTerm) { this.filteredData = [...this.allManunuziData]; }
             else {
@@ -436,8 +493,9 @@
             const pageData = this.filteredData.slice(start, end);
 
             if (pageData.length === 0) {
-                const colSpan = canEdit ? 8 : 7;
+                const colSpan = canEdit ? 9 : 7;
                 tbody.innerHTML = `<tr><td colspan="${colSpan}" class="px-4 py-8 text-center text-gray-500"><i class="fas fa-shopping-cart text-3xl mb-2 text-gray-300"></i><p>Hakuna manunuzi yanayolingana</p></td></tr>`;
+                this.updateBulkSelectionUI();
                 return;
             }
 
@@ -451,6 +509,7 @@
 
                 html += `
                     <tr class="manunuzi-row hover:bg-gray-50" data-manunuzi='${JSON.stringify(item).replace(/'/g, "&#39;")}'>
+                        ${canEdit ? `<td class="px-4 py-2 text-center print:hidden"><input type="checkbox" class="manunuzi-row-checkbox w-4 h-4 accent-red-600" data-id="${item.id}" ${this.selectedManunuziIds.has(item.id) ? 'checked' : ''} ${item.is_auto_generated ? 'disabled title="Imerekodiwa moja kwa moja — haiwezi kufutwa"' : ''}></td>` : ''}
                         <td class="px-4 py-2"><a href="${risitiUrl}" class="text-xs font-mono font-bold text-emerald-600 hover:underline">${this.highlightText(item.risiti_number || '--', this.currentSearchTerm)}</a></td>
                         <td class="px-4 py-2"><div class="text-xs text-gray-900">${item.created_at_formatted || ''}</div><div class="text-xs text-gray-500">${item.created_time || ''}</div></td>
                         <td class="px-4 py-2 hidden sm:table-cell"><div class="font-medium text-gray-900 text-sm">${this.highlightText(productName, this.currentSearchTerm)}</div><div class="text-xs text-gray-500">${this.highlightText(productAina, this.currentSearchTerm)}</div></td>
@@ -467,6 +526,96 @@
             });
             tbody.innerHTML = html;
             this.setupActionButtons();
+            this.updateBulkSelectionUI();
+        }
+
+        /* ===== Bulk selection & delete (main list) ===== */
+        setupBulkSelection() {
+            const tbody = document.getElementById('manunuzi-tbody');
+            if (tbody) {
+                tbody.addEventListener('change', (e) => {
+                    const cb = e.target.closest('.manunuzi-row-checkbox');
+                    if (!cb || cb.disabled) return;
+                    const id = parseInt(cb.dataset.id, 10);
+                    if (cb.checked) this.selectedManunuziIds.add(id); else this.selectedManunuziIds.delete(id);
+                    this.updateBulkSelectionUI();
+                });
+            }
+            const selectAll = document.getElementById('select-all-manunuzi');
+            if (selectAll) {
+                selectAll.addEventListener('change', () => {
+                    const start = (this.currentPage - 1) * this.perPage;
+                    const pageData = this.filteredData.slice(start, start + this.perPage);
+                    pageData.forEach(item => {
+                        if (item.is_auto_generated) return;
+                        if (selectAll.checked) this.selectedManunuziIds.add(item.id); else this.selectedManunuziIds.delete(item.id);
+                    });
+                    this.renderTable();
+                });
+            }
+            document.getElementById('cancel-bulk-delete')?.addEventListener('click', () => document.getElementById('bulk-delete-modal')?.classList.add('hidden'));
+            document.getElementById('confirm-bulk-delete')?.addEventListener('click', () => this.processBulkDelete());
+        }
+
+        updateBulkSelectionUI() {
+            const bar = document.getElementById('bulk-delete-bar');
+            const countEl = document.getElementById('bulk-selected-count');
+            const selectAll = document.getElementById('select-all-manunuzi');
+            if (countEl) countEl.textContent = this.selectedManunuziIds.size;
+            if (bar) bar.classList.toggle('hidden', this.selectedManunuziIds.size === 0);
+            if (selectAll) {
+                const start = (this.currentPage - 1) * this.perPage;
+                const deletable = this.filteredData.slice(start, start + this.perPage).filter(i => !i.is_auto_generated);
+                const selectedOnPage = deletable.filter(i => this.selectedManunuziIds.has(i.id)).length;
+                selectAll.checked = deletable.length > 0 && selectedOnPage === deletable.length;
+                selectAll.indeterminate = selectedOnPage > 0 && selectedOnPage < deletable.length;
+            }
+        }
+
+        clearBulkSelection() {
+            this.selectedManunuziIds.clear();
+            this.renderTable();
+        }
+
+        confirmBulkDelete() {
+            if (this.selectedManunuziIds.size === 0) { this.showNotification('Chagua manunuzi ya kufuta kwanza', 'warning'); return; }
+            const countEl = document.getElementById('bulk-delete-count');
+            if (countEl) countEl.textContent = this.selectedManunuziIds.size;
+            document.getElementById('bulk-delete-modal')?.classList.remove('hidden');
+        }
+
+        async processBulkDelete() {
+            const ids = [...this.selectedManunuziIds];
+            if (ids.length === 0) return;
+            const btn = document.getElementById('confirm-bulk-delete');
+            if (btn) { btn.disabled = true; btn.innerHTML = '<i class="fas fa-spinner fa-spin mr-1"></i> Inafuta...'; }
+            try {
+                const response = await fetch('{{ route('manunuzi.bulkDelete') }}', {
+                    method: 'DELETE',
+                    headers: { 'Content-Type': 'application/json', 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest', 'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '' },
+                    body: JSON.stringify({ ids })
+                });
+                const data = await response.json().catch(() => ({}));
+                document.getElementById('bulk-delete-modal')?.classList.add('hidden');
+                if (response.ok && data.success) {
+                    this.showNotification(data.message || 'Manunuzi yamefutwa!', 'success');
+                    const idSet = new Set(ids);
+                    this.allManunuziData = this.allManunuziData.filter(i => !idSet.has(i.id));
+                    this.filteredData = this.filteredData.filter(i => !idSet.has(i.id));
+                    this.selectedManunuziIds.clear();
+                    const totalPages = Math.max(1, Math.ceil(this.filteredData.length / this.perPage));
+                    if (this.currentPage > totalPages) this.currentPage = totalPages;
+                    this.renderTable();
+                    this.updatePaginationInfo();
+                } else {
+                    this.showNotification(data.message || 'Hitilafu imetokea', 'error');
+                }
+            } catch (e) {
+                document.getElementById('bulk-delete-modal')?.classList.add('hidden');
+                this.showNotification('Hitilafu ya mtandao. Tafadhali jaribu tena.', 'error');
+            } finally {
+                if (btn) { btn.disabled = false; btn.textContent = 'Futa Zote'; }
+            }
         }
 
         highlightText(text, searchTerm) {
@@ -643,7 +792,7 @@
             document.querySelectorAll('.modal').forEach(modal => {
                 modal.addEventListener('click', (e) => { if (e.target === modal || e.target.classList.contains('modal-overlay')) modal.classList.add('hidden'); });
             });
-            document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { document.getElementById('edit-modal')?.classList.add('hidden'); document.getElementById('delete-modal')?.classList.add('hidden'); document.getElementById('new-product-modal')?.classList.add('hidden'); } });
+            document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { document.getElementById('edit-modal')?.classList.add('hidden'); document.getElementById('delete-modal')?.classList.add('hidden'); document.getElementById('bulk-delete-modal')?.classList.add('hidden'); document.getElementById('new-product-modal')?.classList.add('hidden'); } });
         }
 
         setupDateFilters() { this.setDefaultDates(); }
@@ -664,6 +813,7 @@
             const end = new Date(endDate); end.setHours(23, 59, 59, 999);
             this.filteredData = this.allManunuziData.filter(item => { const itemDate = new Date(item.created_at); return itemDate >= start && itemDate <= end; });
             if (this.currentSearchTerm) this.filteredData = this.filteredData.filter(item => `${item.risiti_number || ''} ${item.bidhaa?.jina || ''} ${item.bidhaa?.aina || ''} ${item.saplaya || ''} ${item.simu || ''} ${item.mengineyo || ''} ${JSON.stringify(item.new_bidhaa || [])}`.toLowerCase().includes(this.currentSearchTerm));
+            this.selectedManunuziIds.clear();
             this.currentPage = 1; this.renderTable(); this.updatePaginationInfo(); this.updateSearchStatus();
             const dateRangeInfo = document.getElementById('date-range-info'); const dateRangeText = document.getElementById('date-range-text');
             if (this.filteredData.length > 0) { if (dateRangeInfo) dateRangeInfo.classList.remove('hidden'); if (dateRangeText) dateRangeText.textContent = `${new Date(startDate).toLocaleDateString()} - ${new Date(endDate).toLocaleDateString()} (${this.filteredData.length} manunuzi)`; }
@@ -673,6 +823,7 @@
         clearDateFilter() {
             this.filteredData = [...this.allManunuziData];
             if (this.currentSearchTerm) this.filteredData = this.filteredData.filter(item => `${item.risiti_number || ''} ${item.bidhaa?.jina || ''} ${item.bidhaa?.aina || ''} ${item.saplaya || ''} ${item.simu || ''} ${item.mengineyo || ''} ${JSON.stringify(item.new_bidhaa || [])}`.toLowerCase().includes(this.currentSearchTerm));
+            this.selectedManunuziIds.clear();
             this.currentPage = 1; this.renderTable(); this.updatePaginationInfo(); this.updateSearchStatus();
             document.getElementById('date-range-info')?.classList.add('hidden'); this.setDefaultDates();
         }
@@ -738,6 +889,13 @@
     let pendingNewProduct = null;          // product typed in the modal but not yet in cart
     let currentDraftToken = null;          // set when editing a saved draft
     let draftsData = @json($draftList);
+    const BATCH_PAGE_SIZE = 25;
+    const DRAFTS_PAGE_SIZE = 25;
+    let batchCartPage = 1;
+    let batchUidCounter = 0;
+    let selectedBatchUids = new Set();
+    let draftsPage = 1;
+    let selectedDraftTokens = new Set();
 
     const CSRF = '{{ csrf_token() }}';
     const URL_DRAFT_SAVE   = '{{ route('manunuzi.draft.save') }}';
@@ -998,7 +1156,9 @@
                 idadi, bei_nunua, bei_kuuza
             };
         }
+        entry.uid = ++batchUidCounter;
         batchCart.push(entry);
+        batchCartPage = Math.max(1, Math.ceil(batchCart.length / BATCH_PAGE_SIZE));
 
         document.getElementById('batch-bidhaa_id').value = '';
         document.getElementById('batch-search-input').value = '';
@@ -1014,18 +1174,25 @@
     function renderBatchCart() {
         const tbody = document.getElementById('batch-cart-body');
         let html = '';
-        let total = 0;
+        const total = batchCart.reduce((sum, item) => sum + item.bei_nunua, 0);
+
+        const totalPages = Math.max(1, Math.ceil(batchCart.length / BATCH_PAGE_SIZE));
+        if (batchCartPage > totalPages) batchCartPage = totalPages;
 
         if (batchCart.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="5" class="text-center py-4 text-gray-500">Hakuna bidhaa kwenye risiti hii</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="6" class="text-center py-4 text-gray-500">Hakuna bidhaa kwenye risiti hii</td></tr>';
             document.getElementById('batch-total-cost').innerText = '0.00';
+            updateBatchBulkBar();
+            renderBatchCartPagination();
             return;
         }
 
-        batchCart.forEach((item, index) => {
-            total += item.bei_nunua;
+        const start = (batchCartPage - 1) * BATCH_PAGE_SIZE;
+        batchCart.slice(start, start + BATCH_PAGE_SIZE).forEach((item, i) => {
+            const index = start + i;
             html += `
                 <tr>
+                    <td class="px-3 py-2 text-center"><input type="checkbox" class="batch-row-checkbox w-4 h-4 accent-red-600" data-uid="${item.uid}" ${selectedBatchUids.has(item.uid) ? 'checked' : ''} onchange="toggleBatchItemSelection(${item.uid}, this.checked)"></td>
                     <td class="px-3 py-2">
                         <div class="font-medium text-gray-900">${esc(item.jina)} ${item.is_new ? '<span class="ml-1 px-1.5 py-0.5 text-[10px] font-bold rounded bg-blue-600 text-white">MPYA</span>' : ''}</div>
                         <div class="text-xs text-gray-500">${esc(item.aina)}${item.kipimo ? ' - ' + esc(item.kipimo) : ''}</div>
@@ -1044,11 +1211,93 @@
 
         tbody.innerHTML = html;
         document.getElementById('batch-total-cost').innerText = total.toFixed(2);
+        updateBatchBulkBar();
+        renderBatchCartPagination();
     }
 
     function removeBatchItem(index) {
-        batchCart.splice(index, 1);
+        const [removed] = batchCart.splice(index, 1);
+        if (removed) selectedBatchUids.delete(removed.uid);
         renderBatchCart();
+    }
+
+    // ---------- BATCH CART: bulk selection + pagination (25/page) ----------
+    function toggleBatchItemSelection(uid, checked) {
+        if (checked) selectedBatchUids.add(uid); else selectedBatchUids.delete(uid);
+        updateBatchBulkBar();
+    }
+
+    function toggleSelectAllBatchItems(checked) {
+        const start = (batchCartPage - 1) * BATCH_PAGE_SIZE;
+        batchCart.slice(start, start + BATCH_PAGE_SIZE).forEach(item => {
+            if (checked) selectedBatchUids.add(item.uid); else selectedBatchUids.delete(item.uid);
+        });
+        renderBatchCart();
+    }
+
+    function clearBatchSelection() {
+        selectedBatchUids.clear();
+        renderBatchCart();
+    }
+
+    function removeSelectedBatchItems() {
+        if (selectedBatchUids.size === 0) { toast('Chagua bidhaa za kufuta kwanza', 'warning'); return; }
+        if (!confirm(`Futa bidhaa ${selectedBatchUids.size} zilizochaguliwa kwenye risiti hii?`)) return;
+        batchCart = batchCart.filter(item => !selectedBatchUids.has(item.uid));
+        selectedBatchUids.clear();
+        renderBatchCart();
+        toast('Bidhaa zilizochaguliwa zimefutwa kwenye risiti', 'success');
+    }
+
+    function updateBatchBulkBar() {
+        const bar = document.getElementById('batch-bulk-bar');
+        const countEl = document.getElementById('batch-selected-count');
+        const selectAll = document.getElementById('batch-select-all');
+        if (countEl) countEl.textContent = selectedBatchUids.size;
+        if (bar) bar.classList.toggle('hidden', selectedBatchUids.size === 0);
+        if (selectAll) {
+            const start = (batchCartPage - 1) * BATCH_PAGE_SIZE;
+            const pageItems = batchCart.slice(start, start + BATCH_PAGE_SIZE);
+            const selectedOnPage = pageItems.filter(i => selectedBatchUids.has(i.uid)).length;
+            selectAll.checked = pageItems.length > 0 && selectedOnPage === pageItems.length;
+            selectAll.indeterminate = selectedOnPage > 0 && selectedOnPage < pageItems.length;
+        }
+    }
+
+    function goToBatchCartPage(page) {
+        const totalPages = Math.max(1, Math.ceil(batchCart.length / BATCH_PAGE_SIZE));
+        if (page < 1 || page > totalPages) return;
+        batchCartPage = page;
+        renderBatchCart();
+    }
+
+    function renderBatchCartPagination() {
+        const wrap = document.getElementById('batch-cart-pagination');
+        const info = document.getElementById('batch-cart-info');
+        const links = document.getElementById('batch-cart-links');
+        if (!wrap || !info || !links) return;
+        const totalPages = Math.ceil(batchCart.length / BATCH_PAGE_SIZE);
+        if (batchCart.length === 0 || totalPages <= 1) {
+            wrap.classList.add('hidden');
+            links.innerHTML = '';
+            info.textContent = batchCart.length ? `Bidhaa ${batchCart.length}` : '';
+            if (batchCart.length) wrap.classList.remove('hidden');
+            return;
+        }
+        wrap.classList.remove('hidden');
+        const start = (batchCartPage - 1) * BATCH_PAGE_SIZE + 1;
+        const end = Math.min(batchCart.length, batchCartPage * BATCH_PAGE_SIZE);
+        info.textContent = `Inaonyesha ${start}-${end} kati ya bidhaa ${batchCart.length}`;
+        let html = `<button type="button" onclick="goToBatchCartPage(${batchCartPage - 1})" class="px-3 py-1 rounded text-sm ${batchCartPage <= 1 ? 'text-gray-300 cursor-not-allowed' : 'text-gray-700 hover:bg-gray-100'}" ${batchCartPage <= 1 ? 'disabled' : ''}>&laquo;</button>`;
+        const maxVisible = 5;
+        let startPage = Math.max(1, batchCartPage - Math.floor(maxVisible / 2));
+        let endPage = Math.min(totalPages, startPage + maxVisible - 1);
+        if (endPage - startPage < maxVisible - 1) startPage = Math.max(1, endPage - maxVisible + 1);
+        if (startPage > 1) html += `<button type="button" onclick="goToBatchCartPage(1)" class="px-3 py-1 rounded text-sm text-gray-700 hover:bg-gray-100">1</button>`;
+        for (let p = startPage; p <= endPage; p++) html += `<button type="button" onclick="goToBatchCartPage(${p})" class="px-3 py-1 rounded text-sm ${p === batchCartPage ? 'bg-emerald-600 text-white' : 'text-gray-700 hover:bg-gray-100'}">${p}</button>`;
+        if (endPage < totalPages) html += `<button type="button" onclick="goToBatchCartPage(${totalPages})" class="px-3 py-1 rounded text-sm text-gray-700 hover:bg-gray-100">${totalPages}</button>`;
+        html += `<button type="button" onclick="goToBatchCartPage(${batchCartPage + 1})" class="px-3 py-1 rounded text-sm ${batchCartPage >= totalPages ? 'text-gray-300 cursor-not-allowed' : 'text-gray-700 hover:bg-gray-100'}" ${batchCartPage >= totalPages ? 'disabled' : ''}>&raquo;</button>`;
+        links.innerHTML = html;
     }
 
     function batchPayload() {
@@ -1058,7 +1307,7 @@
             saplaya: document.getElementById('batch-saplaya').value,
             simu: document.getElementById('batch-simu').value,
             mengineyo: document.getElementById('batch-mengineyo').value,
-            batch_items: batchCart
+            batch_items: batchCart.map(({ uid, ...rest }) => rest)
         };
     }
 
@@ -1118,7 +1367,12 @@
         try {
             const res = await fetch(URL_DRAFT_LIST, { headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' } });
             const data = await res.json();
-            if (data.success) { draftsData = data.drafts; renderDrafts(); }
+            if (data.success) {
+                draftsData = data.drafts;
+                const validTokens = new Set(draftsData.map(d => d.draft_token));
+                selectedDraftTokens = new Set([...selectedDraftTokens].filter(t => validTokens.has(t)));
+                renderDrafts();
+            }
         } catch (e) { /* ignore */ }
     }
 
@@ -1130,6 +1384,8 @@
         if (!draftsData || draftsData.length === 0) {
             panel.classList.add('hidden');
             badge.classList.add('hidden');
+            selectedDraftTokens.clear();
+            updateDraftsBulkBar();
             return;
         }
 
@@ -1137,17 +1393,121 @@
         badge.classList.remove('hidden');
         panel.classList.remove('hidden');
 
-        list.innerHTML = draftsData.map(d => `
+        const totalPages = Math.max(1, Math.ceil(draftsData.length / DRAFTS_PAGE_SIZE));
+        if (draftsPage > totalPages) draftsPage = totalPages;
+        const start = (draftsPage - 1) * DRAFTS_PAGE_SIZE;
+        const pageDrafts = draftsData.slice(start, start + DRAFTS_PAGE_SIZE);
+
+        list.innerHTML = pageDrafts.map(d => `
             <div class="flex flex-wrap items-center justify-between gap-2 bg-white border ${d.draft_token === currentDraftToken ? 'border-amber-500' : 'border-amber-200'} rounded p-2">
-                <div class="text-sm">
-                    <div class="font-semibold text-gray-800">${esc(d.saplaya || 'Msaplaya hajawekwa')} ${d.simu ? '<span class="text-xs text-gray-500">(' + esc(d.simu) + ')</span>' : ''}</div>
-                    <div class="text-xs text-gray-500">Bidhaa ${d.item_count} • ${esc(d.updated_at)}</div>
-                </div>
+                <label class="flex items-center gap-2 text-sm cursor-pointer">
+                    <input type="checkbox" class="draft-row-checkbox w-4 h-4 accent-red-600" data-draft-token="${esc(d.draft_token)}" ${selectedDraftTokens.has(d.draft_token) ? 'checked' : ''} onchange="toggleDraftSelection('${esc(d.draft_token)}', this.checked)">
+                    <span>
+                        <span class="font-semibold text-gray-800">${esc(d.saplaya || 'Msaplaya hajawekwa')} ${d.simu ? '<span class="text-xs text-gray-500">(' + esc(d.simu) + ')</span>' : ''}</span>
+                        <span class="block text-xs text-gray-500">Bidhaa ${d.item_count} • ${esc(d.updated_at)}</span>
+                    </span>
+                </label>
                 <div class="flex gap-1">
                     <button type="button" onclick="loadBatchDraft('${esc(d.draft_token)}')" class="px-3 py-1 bg-amber-500 text-white rounded text-xs font-medium hover:bg-amber-600"><i class="fas fa-play mr-1"></i> Endelea</button>
                     <button type="button" onclick="deleteBatchDraft('${esc(d.draft_token)}')" class="px-2 py-1 bg-red-100 text-red-600 rounded text-xs hover:bg-red-200"><i class="fas fa-trash"></i></button>
                 </div>
             </div>`).join('');
+
+        updateDraftsBulkBar();
+        renderDraftsPagination(totalPages);
+    }
+
+    // ---------- DRAFTS: bulk selection + pagination (25/page) ----------
+    function toggleDraftSelection(token, checked) {
+        if (checked) selectedDraftTokens.add(token); else selectedDraftTokens.delete(token);
+        updateDraftsBulkBar();
+    }
+
+    function toggleSelectAllDrafts(checked) {
+        const start = (draftsPage - 1) * DRAFTS_PAGE_SIZE;
+        (draftsData || []).slice(start, start + DRAFTS_PAGE_SIZE).forEach(d => {
+            if (checked) selectedDraftTokens.add(d.draft_token); else selectedDraftTokens.delete(d.draft_token);
+        });
+        renderDrafts();
+    }
+
+    function clearDraftSelection() {
+        selectedDraftTokens.clear();
+        renderDrafts();
+    }
+
+    function updateDraftsBulkBar() {
+        const bar = document.getElementById('drafts-bulk-bar');
+        const countEl = document.getElementById('drafts-selected-count');
+        const selectAll = document.getElementById('drafts-select-all');
+        if (countEl) countEl.textContent = selectedDraftTokens.size;
+        if (bar) bar.classList.toggle('hidden', selectedDraftTokens.size === 0);
+        if (selectAll) {
+            const start = (draftsPage - 1) * DRAFTS_PAGE_SIZE;
+            const pageDrafts = (draftsData || []).slice(start, start + DRAFTS_PAGE_SIZE);
+            const selectedOnPage = pageDrafts.filter(d => selectedDraftTokens.has(d.draft_token)).length;
+            selectAll.checked = pageDrafts.length > 0 && selectedOnPage === pageDrafts.length;
+            selectAll.indeterminate = selectedOnPage > 0 && selectedOnPage < pageDrafts.length;
+        }
+    }
+
+    async function confirmBulkDeleteDrafts() {
+        if (selectedDraftTokens.size === 0) { toast('Chagua drafts za kufuta kwanza', 'warning'); return; }
+        if (!confirm(`Futa drafts ${selectedDraftTokens.size} zilizochaguliwa? Hatua hii haiwezi kutenduliwa.`)) return;
+        const tokens = [...selectedDraftTokens];
+        try {
+            const res = await fetch('{{ route('manunuzi.draft.bulkDelete') }}', {
+                method: 'DELETE',
+                headers: jsonHeaders(),
+                body: JSON.stringify({ draft_tokens: tokens })
+            });
+            const data = await res.json().catch(() => ({}));
+            if (data.success) {
+                if (tokens.includes(currentDraftToken)) newBatchReceipt(true);
+                draftsData = (draftsData || []).filter(d => !tokens.includes(d.draft_token));
+                selectedDraftTokens.clear();
+                renderDrafts();
+                toast(data.message || 'Drafts zimefutwa', 'success');
+            } else {
+                toast(data.message || 'Imeshindwa kufuta drafts', 'error');
+            }
+        } catch (e) {
+            toast('Hitilafu ya mtandao', 'error');
+        }
+    }
+
+    function goToDraftsPage(page) {
+        const totalPages = Math.max(1, Math.ceil((draftsData || []).length / DRAFTS_PAGE_SIZE));
+        if (page < 1 || page > totalPages) return;
+        draftsPage = page;
+        renderDrafts();
+    }
+
+    function renderDraftsPagination(totalPages) {
+        const wrap = document.getElementById('drafts-pagination');
+        const info = document.getElementById('drafts-info');
+        const links = document.getElementById('drafts-links');
+        if (!wrap || !info || !links) return;
+        if (!draftsData || totalPages <= 1) {
+            wrap.classList.add('hidden');
+            links.innerHTML = '';
+            info.textContent = '';
+            return;
+        }
+        wrap.classList.remove('hidden');
+        const start = (draftsPage - 1) * DRAFTS_PAGE_SIZE + 1;
+        const end = Math.min(draftsData.length, draftsPage * DRAFTS_PAGE_SIZE);
+        info.textContent = `Inaonyesha ${start}-${end} kati ya drafts ${draftsData.length}`;
+        let html = `<button type="button" onclick="goToDraftsPage(${draftsPage - 1})" class="px-3 py-1 rounded text-sm ${draftsPage <= 1 ? 'text-gray-300 cursor-not-allowed' : 'text-gray-700 hover:bg-gray-100'}" ${draftsPage <= 1 ? 'disabled' : ''}>&laquo;</button>`;
+        const maxVisible = 5;
+        let startPage = Math.max(1, draftsPage - Math.floor(maxVisible / 2));
+        let endPage = Math.min(totalPages, startPage + maxVisible - 1);
+        if (endPage - startPage < maxVisible - 1) startPage = Math.max(1, endPage - maxVisible + 1);
+        if (startPage > 1) html += `<button type="button" onclick="goToDraftsPage(1)" class="px-3 py-1 rounded text-sm text-gray-700 hover:bg-gray-100">1</button>`;
+        for (let p = startPage; p <= endPage; p++) html += `<button type="button" onclick="goToDraftsPage(${p})" class="px-3 py-1 rounded text-sm ${p === draftsPage ? 'bg-emerald-600 text-white' : 'text-gray-700 hover:bg-gray-100'}">${p}</button>`;
+        if (endPage < totalPages) html += `<button type="button" onclick="goToDraftsPage(${totalPages})" class="px-3 py-1 rounded text-sm text-gray-700 hover:bg-gray-100">${totalPages}</button>`;
+        html += `<button type="button" onclick="goToDraftsPage(${draftsPage + 1})" class="px-3 py-1 rounded text-sm ${draftsPage >= totalPages ? 'text-gray-300 cursor-not-allowed' : 'text-gray-700 hover:bg-gray-100'}" ${draftsPage >= totalPages ? 'disabled' : ''}>&raquo;</button>`;
+        links.innerHTML = html;
     }
 
     function updateDraftBanner() {
@@ -1176,6 +1536,7 @@
             document.getElementById('batch-mengineyo').value = data.mengineyo || '';
 
             batchCart = data.items.map(i => ({
+                uid: ++batchUidCounter,
                 bidhaa_id: i.bidhaa_id,
                 is_new: !!i.is_new,
                 new_bidhaa: i.new_bidhaa || null,
@@ -1184,6 +1545,8 @@
                 bei_nunua: parseFloat(i.bei_nunua) || 0,
                 bei_kuuza: parseFloat(i.bei_kuuza) || 0
             }));
+            selectedBatchUids.clear();
+            batchCartPage = 1;
 
             renderBatchCart();
             updateDraftBanner();
@@ -1216,6 +1579,8 @@
     function newBatchReceipt(silent) {
         if (!silent && batchCart.length > 0 && !confirm('Futa risiti hii ya sasa na uanze mpya? (Draft iliyohifadhiwa haitafutwa)')) return;
         batchCart = [];
+        selectedBatchUids.clear();
+        batchCartPage = 1;
         currentDraftToken = null;
         pendingNewProduct = null;
         ['batch-saplaya', 'batch-simu', 'batch-mengineyo', 'batch-search-input', 'batch-bidhaa_id', 'batch-idadi', 'batch-bei_nunua', 'batch-bei_kuuza']
